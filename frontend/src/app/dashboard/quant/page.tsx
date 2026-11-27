@@ -2,422 +2,224 @@
 
 import { useState } from "react";
 import dynamic from "next/dynamic";
+import { Loader2, Play } from "lucide-react";
 import { useMonteCarlo } from "@/hooks/use-monte-carlo";
-import QuantStat from "@/components/ui/quant-stat";
-import ConnectWallet from "@/components/layout/connect-wallet";
-import { useLanguage } from "@/components/layout/language-provider";
 import {
-  Activity,
-  BarChart3,
-  Loader2,
-  Play,
-  TrendingUp,
-  Target,
-  AlertTriangle,
-  Cpu,
-  Layers,
-} from "lucide-react";
+  Callout,
+  EmptyState,
+  PageHeader,
+  Panel,
+  Segmented,
+  Stat,
+  StatRow,
+  fmtPct,
+  fmtUsd,
+  toneOf,
+  useTr,
+} from "@/components/ui/kit";
+import type { QuantHorizon } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
-// recharts (paling berat, ~380 KB source) baru di-download
-// pas komponen ini beneran dirender, bukan di initial load
-const MonteCarloChart = dynamic(
-  () => import("@/components/dashboard/monte-carlo-chart"),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="w-full h-[400px] rounded-xl bg-white/[0.03] border border-white/5 animate-pulse flex items-center justify-center">
-        <Loader2 className="w-6 h-6 animate-spin text-[#00D492]" />
-      </div>
-    ),
-  },
+const ChartSkeleton = () => <div className="h-[340px] w-full animate-pulse rounded bg-raised/50" />;
+
+// recharts is heavy; only load it once there is something to draw.
+const MonteCarloChart = dynamic(() => import("@/components/dashboard/monte-carlo-chart"), {
+  ssr: false,
+  loading: ChartSkeleton,
+});
+const FinalPriceHistogram = dynamic(
+  () => import("@/components/dashboard/monte-carlo-chart").then((m) => m.FinalPriceHistogram),
+  { ssr: false, loading: () => <div className="h-[200px] w-full animate-pulse rounded bg-raised/50" /> },
 );
 
-import type { QuantHorizon } from "@/lib/api";
-
-const POPULAR_PAIRS = [
-  { symbol: "BNBUSDT", label: "BNB/USDT" },
-];
-
-const HORIZON_OPTIONS: { value: QuantHorizon; label: string }[] = [
-  { value: "1h", label: "1h" },
-  { value: "2h", label: "2h" },
-  { value: "4h", label: "4h" },
-  { value: "6h", label: "6h" },
-  { value: "8h", label: "8h" },
-  { value: "12h", label: "12h" },
-  { value: "24h", label: "24h" },
-];
+const HORIZONS: QuantHorizon[] = ["1h", "2h", "4h", "6h", "8h", "12h", "24h"];
+const SYMBOL = "BNBUSDT";
 
 export default function QuantPage() {
-  const { t, language } = useLanguage();
-  const symbol = "BNBUSDT";
+  const tr = useTr();
   const [horizon, setHorizon] = useState<QuantHorizon>("24h");
   const { result, isLoading, error, simulate } = useMonteCarlo();
 
-  const handleSimulate = () => {
-    simulate(symbol, horizon);
-  };
+  const run = () => simulate(SYMBOL, horizon);
+  const meanChange = result ? ((result.mean_price - result.current_price) / result.current_price) * 100 : null;
+
+  const percentileLabel = (p: number) =>
+    p <= 10
+      ? tr("Bad case", "Kasus buruk")
+      : p === 50
+        ? tr("Median", "Median")
+        : p >= 90
+          ? tr("Good case", "Kasus baik")
+          : p < 50
+            ? tr("Below median", "Di bawah median")
+            : tr("Above median", "Di atas median");
 
   return (
-    <div className="space-y-8 animate-fade-in font-sans">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-[11px] font-mono uppercase px-2 py-0.5 rounded bg-[#26A17B]/15 text-[#00D492] font-semibold border border-[#26A17B]/30">
-              Geometric Brownian Motion (GBM)
-            </span>
-            <span className="text-[11px] font-mono text-gray-400">
-              {t("gbmFormula")}
-            </span>
+    <div className="space-y-6">
+      <PageHeader
+        title={tr("Quant lab", "Lab kuant")}
+        description={tr(
+          "Simulate 3,000 BNB/USDT price paths with Geometric Brownian Motion, using drift and volatility estimated from Binance candles.",
+          "Simulasikan 3.000 jalur harga BNB/USDT dengan Geometric Brownian Motion, memakai drift dan volatilitas dari candle Binance.",
+        )}
+      />
+
+      <div className="panel flex flex-col gap-4 p-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex flex-wrap items-end gap-6">
+          <div>
+            <div className="label mb-1.5">{tr("Pair", "Pair")}</div>
+            <div className="flex h-8 items-center text-sm font-medium">BNB / USDT</div>
           </div>
-          <h1 className="text-xl sm:text-3xl font-extrabold tracking-tight text-white">
-            {t("quantLabTitle")}
-          </h1>
-          <p className="text-sm text-gray-400">{t("quantLabSubtitle")}</p>
+          <div>
+            <div className="label mb-1.5">{tr("Horizon", "Horizon")}</div>
+            <Segmented<QuantHorizon>
+              label={tr("Forecast horizon", "Horizon prakiraan")}
+              value={horizon}
+              onChange={setHorizon}
+              options={HORIZONS.map((h) => ({ value: h, label: h }))}
+            />
+          </div>
         </div>
-        <div className="flex items-center gap-3">
-          <ConnectWallet />
-        </div>
+        <button type="button" onClick={run} disabled={isLoading} className="btn-primary">
+          {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-3.5 w-3.5 fill-current" />}
+          {isLoading ? tr("Simulating…", "Mensimulasikan…") : tr("Run simulation", "Jalankan simulasi")}
+        </button>
       </div>
 
-      {/* Controls Bar (Institutional Terminal Style) */}
-      <div className="glass-card p-6 border border-[#1E2738]">
-        <div className="flex items-center justify-between mb-5 pb-3 border-b border-white/5">
-          <div className="flex items-center gap-2 text-sm font-bold text-white">
-            <Cpu className="w-4 h-4 text-[#00D492]" />
-            {t("simParameters")}
-          </div>
-          <div className="text-xs font-mono text-gray-500">
-            {t("samplePathsRuns")}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {/* Symbol Select */}
-          <div>
-            <label className="text-xs font-mono uppercase text-gray-400 mb-2.5 block">
-              {t("assetPair")}
-            </label>
-            <div className="flex flex-wrap gap-2">
-              {POPULAR_PAIRS.map((pair) => (
-                <button
-                  key={pair.symbol}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-mono font-medium transition-all ${
-                    symbol === pair.symbol
-                      ? "bg-[#26A17B] text-black font-bold shadow-md shadow-[#26A17B]/25"
-                      : "bg-[#080B11] border border-[#1E2738] text-gray-400 hover:text-white hover:border-[#26A17B]/40"
-                  }`}
-                >
-                  {pair.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Horizon Select */}
-          <div>
-            <label className="text-xs font-mono uppercase text-gray-400 mb-2.5 block">
-              {t("forecastHorizon")} (Intraday)
-            </label>
-            <div className="flex flex-wrap gap-2">
-              {HORIZON_OPTIONS.map((h) => (
-                <button
-                  key={h.value}
-                  onClick={() => setHorizon(h.value)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-mono font-medium transition-all ${
-                    horizon === h.value
-                      ? "bg-[#00D492]/20 text-[#00D492] font-semibold border border-[#00D492]/40"
-                      : "bg-[#080B11] border border-[#1E2738] text-gray-400 hover:text-white"
-                  }`}
-                >
-                  {h.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Run Button */}
-          <div className="flex items-end">
-            <button
-              onClick={handleSimulate}
-              disabled={isLoading}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#26A17B] text-black font-bold text-sm hover:bg-[#00D492] transition-all flex items-center justify-center gap-2 shadow-lg shadow-[#26A17B]/20 active:scale-95 disabled:opacity-50"
-            >
-              {isLoading ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin text-black" />
-                  {t("runningSimulations")}
-                </>
-              ) : (
-                <>
-                  <Play className="w-4 h-4 fill-black stroke-none" />
-                  {t("runQuantSimulation")}
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Error Banner */}
       {error && (
-        <div className="p-4 rounded-2xl bg-danger/10 border border-danger/30 flex items-center gap-3 text-danger text-sm">
-          <AlertTriangle className="w-5 h-5 shrink-0" />
-          <div>
-            <div className="font-bold">{t("simulationError")}</div>
-            <div className="text-xs opacity-90">{error}</div>
+        <Callout tone="down" action={<button className="btn-secondary btn-sm" onClick={run}>{tr("Retry", "Coba lagi")}</button>}>
+          <span className="font-medium text-ink">{tr("Simulation failed.", "Simulasi gagal.")}</span> {error}
+        </Callout>
+      )}
+
+      {!result && !isLoading && !error && (
+        <div className="panel px-4">
+          <EmptyState
+            title={tr("No simulation yet", "Belum ada simulasi")}
+            description={tr(
+              "Pick a horizon and run it. The engine fetches recent candles, estimates drift and volatility, and returns the distribution of outcomes. It takes a few seconds.",
+              "Pilih horizon lalu jalankan. Engine mengambil candle terbaru, menghitung drift dan volatilitas, lalu mengembalikan distribusi hasil. Butuh beberapa detik.",
+            )}
+          />
+        </div>
+      )}
+
+      {isLoading && !result && (
+        <div className="space-y-6">
+          <div className="panel h-[88px] animate-pulse" />
+          <div className="panel p-4">
+            <ChartSkeleton />
           </div>
         </div>
       )}
 
-      {/* Results Section */}
       {result && (
-        <>
-          {/* KPI Stat Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <QuantStat
-              title={t("currentPrice")}
-              value={`$${result.current_price.toLocaleString()}`}
-              change="Spot Feed"
-              isPositive={true}
-              sublabel={result.symbol}
-              icon={<TrendingUp className="w-4 h-4" />}
-              tag={t("entry")}
+        <div className={cn("space-y-6 transition-opacity", isLoading && "opacity-50")}>
+          <StatRow>
+            <Stat label={tr("Spot price", "Harga spot")} value={fmtUsd(result.current_price)} hint="Binance" />
+            <Stat
+              label={tr(`Expected in ${result.horizon}`, `Ekspektasi ${result.horizon}`)}
+              value={fmtUsd(result.mean_price)}
+              delta={fmtPct(meanChange)}
+              deltaTone={toneOf(meanChange)}
+              hint={`${tr("median", "median")} ${fmtUsd(result.median_price)}`}
             />
-            <QuantStat
-              title={t("projectedMean")}
-              value={`$${result.mean_price.toLocaleString()}`}
-              change={`${(
-                ((result.mean_price - result.current_price) /
-                  result.current_price) *
-                100
-              ).toFixed(2)}% ${t("expected")}`}
-              isPositive={result.mean_price >= result.current_price}
-              sublabel={`Horizon ${result.period_label || result.horizon}`}
-              icon={<Target className="w-4 h-4" />}
-              tag={t("expected")}
-            />
-            <QuantStat
-              title={t("bullishProbability")}
+            <Stat
+              label={tr("Chance it ends higher", "Peluang ditutup lebih tinggi")}
               value={`${(result.prob_above_current * 100).toFixed(1)}%`}
-              change={t("aboveEntry")}
-              isPositive={result.prob_above_current >= 0.5}
-              sublabel={t("confidenceBand")}
-              icon={<Layers className="w-4 h-4" />}
-              tag={t("stochastic")}
+              hint={`${tr("of", "dari")} ${result.num_simulations.toLocaleString()} ${tr("paths", "jalur")}`}
             />
-            <QuantStat
-              title={t("annualVolatility")}
+            <Stat
+              label={tr("Annualised volatility", "Volatilitas tahunan")}
               value={`${(result.annual_volatility * 100).toFixed(1)}%`}
-              change={t("historical365d")}
-              isPositive={true}
-              sublabel="Binance historical candles"
-              icon={<Activity className="w-4 h-4" />}
-              tag={t("volatility")}
+              hint={`${tr("drift", "drift")} ${fmtPct(result.annual_drift * 100, 1)}`}
             />
-          </div>
+          </StatRow>
 
-          {/* Interactive Chart */}
-          <div className="glass-card p-6 border border-[#1E2738]">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 mb-4">
-              <div>
-                <h3 className="text-base font-bold text-white flex items-center gap-2">
-                  <BarChart3 className="w-4 h-4 text-[#00D492]" />
-                  {t("monteCarloTrajectories", { symbol: result.symbol })}
-                </h3>
-                <p className="text-xs text-gray-500 font-mono mt-0.5">
-                  {t("visualizingPaths", { days: result.days_simulated })}
-                </p>
+          <Panel
+            title={tr("Price paths", "Jalur harga")}
+            meta={result.period_label}
+            actions={
+              <div className="hidden items-center gap-4 text-xs text-ink-3 sm:flex">
+                <Legend swatch="h-[2px] w-4 bg-ink" label={tr("Median", "Median")} />
+                <Legend swatch="h-2.5 w-4 bg-brand/30" label="25–75%" />
+                <Legend swatch="h-2.5 w-4 bg-brand/10" label="5–95%" />
+                <Legend swatch="h-px w-4 bg-ink-2/60" label={tr("Sample paths", "Contoh jalur")} />
+                <Legend swatch="w-4 border-t border-dashed border-ink-3" label={tr("Spot", "Spot")} />
               </div>
-              <div className="flex items-center gap-2 text-xs font-mono">
-                <span className="flex items-center gap-1.5 text-[#00D492]">
-                  <span className="w-2 h-2 rounded-full bg-[#00D492]" />{" "}
-                  {t("targetUpper")}
-                </span>
-                <span className="flex items-center gap-1.5 text-gray-400">
-                  <span className="w-2 h-2 rounded-full bg-[#26A17B]" />{" "}
-                  {t("median")}
-                </span>
-              </div>
-            </div>
-
-            <MonteCarloChart result={result} />
-          </div>
-
-          {/* Probability Matrix & Percentiles */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Probabilities Breakdown */}
-            <div className="glass-card p-6 border border-[#1E2738] flex flex-col justify-between">
-              <div>
-                <h3 className="text-sm font-bold text-white uppercase tracking-wider font-mono mb-4">
-                  {t("outcomeDistribution")}
-                </h3>
-                <div className="space-y-4">
-                  <div className="p-4 rounded-xl bg-[#080B11] border border-white/5">
-                    <div className="flex items-center justify-between text-xs font-mono text-gray-400 mb-1">
-                      <span>{t("probAboveEntry")}</span>
-                      <span className="text-[#00D492] font-bold">
-                        {(result.prob_above_current * 100).toFixed(1)}%
-                      </span>
-                    </div>
-                    <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
-                      <div
-                        className="h-full bg-[#00D492] rounded-full"
-                        style={{ width: `${result.prob_above_current * 100}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="p-4 rounded-xl bg-[#080B11] border border-white/5">
-                    <div className="flex items-center justify-between text-xs font-mono text-gray-400 mb-1">
-                      <span>{t("probUpside10")}</span>
-                      <span className="text-[#00D492] font-bold">
-                        {(result.prob_above_10pct * 100).toFixed(1)}%
-                      </span>
-                    </div>
-                    <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
-                      <div
-                        className="h-full bg-[#26A17B] rounded-full"
-                        style={{ width: `${result.prob_above_10pct * 100}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="p-4 rounded-xl bg-[#080B11] border border-white/5">
-                    <div className="flex items-center justify-between text-xs font-mono text-gray-400 mb-1">
-                      <span>{t("probDownside10")}</span>
-                      <span className="text-danger font-bold">
-                        {(result.prob_below_10pct * 100).toFixed(1)}%
-                      </span>
-                    </div>
-                    <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
-                      <div
-                        className="h-full bg-danger rounded-full"
-                        style={{ width: `${result.prob_below_10pct * 100}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="text-[11px] font-mono text-gray-500 mt-4 pt-3 border-t border-white/5">
-                {t("gbmDescription")}
-              </div>
-            </div>
-
-            {/* Percentiles Table */}
-            <div className="glass-card p-6 border border-[#1E2738] lg:col-span-2">
-              <h3 className="text-sm font-bold text-white uppercase tracking-wider font-mono mb-4">
-                {t("percentileValuation")}
-              </h3>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left font-mono">
-                  <thead>
-                    <tr className="border-b border-white/5 text-[11px] uppercase text-gray-500">
-                      <th className="pb-3 pl-2">Percentile</th>
-                      <th className="pb-3">
-                        {language === "id" ? "Interpretasi" : "Interpretation"}
-                      </th>
-                      <th className="pb-3 text-right">
-                        {language === "id"
-                          ? "Nilai Proyeksi"
-                          : "Projected Value"}
-                      </th>
-                      <th className="pb-3 text-right pr-2">
-                        {language === "id"
-                          ? "Ekspektasi Return"
-                          : "Expected Yield"}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/[0.03] text-xs">
-                    {result.percentiles.map((p) => {
-                      const change =
-                        ((p.price - result.current_price) /
-                          result.current_price) *
-                        100;
-                      const isUp = change >= 0;
-                      const label =
-                        p.percentile <= 10
-                          ? language === "id"
-                            ? "Kasus Terburuk Bearish"
-                            : "Bearish Worst Case"
-                          : p.percentile === 50
-                            ? language === "id"
-                              ? "Ekspektasi Median"
-                              : "Median Expectation"
-                            : p.percentile >= 90
-                              ? language === "id"
-                                ? "Potensi Bullish Maksimal"
-                                : "Bullish Outlier"
-                              : language === "id"
-                                ? "Moderat"
-                                : "Moderate";
-
-                      return (
-                        <tr
-                          key={p.percentile}
-                          className="hover:bg-white/[0.02] transition-colors"
-                        >
-                          <td className="py-3 pl-2 font-bold text-white">
-                            P{p.percentile}
-                          </td>
-                          <td className="py-3 text-gray-400 font-sans text-xs">
-                            {label}
-                          </td>
-                          <td className="py-3 text-right font-medium text-white">
-                            $
-                            {p.price.toLocaleString(undefined, {
-                              maximumFractionDigits: 2,
-                            })}
-                          </td>
-                          <td
-                            className={`py-3 text-right pr-2 font-bold ${
-                              isUp ? "text-[#00D492]" : "text-danger"
-                            }`}
-                          >
-                            {isUp ? "+" : ""}
-                            {change.toFixed(2)}%
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-        </>
-      )}
-
-      {/* Empty State */}
-      {!result && !isLoading && !error && (
-        <div className="glass-card p-16 text-center border border-[#1E2738]">
-          <div className="w-14 h-14 rounded-2xl bg-[#26A17B]/10 border border-[#26A17B]/20 flex items-center justify-center mx-auto mb-4 text-[#00D492]">
-            <Cpu className="w-7 h-7" />
-          </div>
-          <h3 className="text-lg sm:text-xl font-bold text-white mb-2">
-            {language === "id"
-              ? "Belum Ada Simulasi Dijalankan"
-              : "No Simulation Run Yet"}
-          </h3>
-          <p className="text-gray-400 text-sm max-w-md mx-auto mb-6">
-            {language === "id"
-              ? "Pilih pasangan kripto dan periode perkiraan di atas, lalu klik tombol untuk menghitung lintasan probabilitas Monte Carlo."
-              : "Configure your desired crypto pair and forecast period above, then press 'Run Quant Simulation' to compute probabilistic trajectories."}
-          </p>
-          <button
-            onClick={handleSimulate}
-            className="px-6 py-2.5 rounded-xl bg-[#26A17B] text-black font-bold text-sm hover:bg-[#00D492] transition-all inline-flex items-center gap-2 shadow-lg shadow-[#26A17B]/20 active:scale-95"
+            }
           >
-            <Play className="w-4 h-4 fill-black stroke-none" />
-            {language === "id"
-              ? `Jalankan Cepat BNB ${horizon}`
-              : `Quick Run BNB ${horizon}`}
-          </button>
+            <MonteCarloChart result={result} />
+          </Panel>
+
+          <div className="grid gap-6 lg:grid-cols-[1.2fr_1fr]">
+            <Panel
+              title={tr("Where price ends up", "Di mana harga berakhir")}
+              meta={tr("share of paths per price bucket", "porsi jalur per rentang harga")}
+            >
+              <FinalPriceHistogram result={result} />
+              <dl className="mt-4 grid grid-cols-3 gap-4 border-t border-line pt-4">
+                <div>
+                  <dt className="label">{tr("Up > 10%", "Naik > 10%")}</dt>
+                  <dd className="num mt-0.5 text-sm text-up">{(result.prob_above_10pct * 100).toFixed(1)}%</dd>
+                </div>
+                <div>
+                  <dt className="label">{tr("Ends higher", "Ditutup naik")}</dt>
+                  <dd className="num mt-0.5 text-sm text-ink">{(result.prob_above_current * 100).toFixed(1)}%</dd>
+                </div>
+                <div>
+                  <dt className="label">{tr("Down > 10%", "Turun > 10%")}</dt>
+                  <dd className="num mt-0.5 text-sm text-down">{(result.prob_below_10pct * 100).toFixed(1)}%</dd>
+                </div>
+              </dl>
+            </Panel>
+
+            <Panel title={tr("Percentiles", "Persentil")} meta={tr("final price", "harga akhir")} bodyClassName="p-0">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th className="pl-4">P</th>
+                    <th>{tr("Reading", "Arti")}</th>
+                    <th className="text-right">{tr("Price", "Harga")}</th>
+                    <th className="pr-4 text-right">{tr("vs spot", "vs spot")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {result.percentiles.map((p) => {
+                    const change = ((p.price - result.current_price) / result.current_price) * 100;
+                    return (
+                      <tr key={p.percentile} className={p.percentile === 50 ? "font-medium" : undefined}>
+                        <td className="num pl-4 text-ink-2">P{p.percentile}</td>
+                        <td className="text-ink-2">{percentileLabel(p.percentile)}</td>
+                        <td className="num text-right text-ink">{fmtUsd(p.price)}</td>
+                        <td className={cn("num pr-4 text-right", change >= 0 ? "text-up" : "text-down")}>
+                          {fmtPct(change)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </Panel>
+          </div>
+
+          <p className="text-xs leading-relaxed text-ink-3">
+            {tr(
+              "GBM assumes log-normal returns with constant drift and volatility. Real markets have fat tails and regime changes, so treat the bands as a baseline, not a forecast.",
+              "GBM mengasumsikan return log-normal dengan drift dan volatilitas konstan. Pasar nyata punya ekor tebal dan perubahan rezim, jadi anggap pita ini sebagai acuan dasar, bukan ramalan.",
+            )}
+          </p>
         </div>
       )}
     </div>
+  );
+}
+
+function Legend({ swatch, label }: { swatch: string; label: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className={cn("inline-block", swatch)} />
+      {label}
+    </span>
   );
 }

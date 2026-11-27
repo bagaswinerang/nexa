@@ -1,124 +1,119 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAccount } from "wagmi";
-import ConnectWallet from "@/components/layout/connect-wallet";
-import QuantStat from "@/components/ui/quant-stat";
+import { ExternalLink, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { useLanguage } from "@/components/layout/language-provider";
 import {
-  getTransactions,
-  getPaperPredictions,
+  Badge,
+  Callout,
+  EmptyState,
+  Field,
+  Modal,
+  PageHeader,
+  Panel,
+  Segmented,
+  Stat,
+  StatRow,
+  StatusDot,
+  fmtPct,
+  fmtSignedUsd,
+  fmtUsd,
+  shortHash,
+  toneOf,
+  useTr,
+} from "@/components/ui/kit";
+import {
   createTransaction,
   deleteTransaction,
+  getPaperPredictions,
+  getTransactions,
   type PaperPrediction,
   type Transaction,
 } from "@/lib/api";
 import {
-  Plus,
-  ArrowUpRight,
-  ArrowDownRight,
-  Trash2,
-  TrendingUp,
-  TrendingDown,
-  Wallet,
-  X,
-  ExternalLink,
-  CheckCircle2,
-  Clock,
-  Search,
-  ArrowDownLeft,
-  Coins,
-  Percent,
-  Database,
-  RefreshCw,
-} from "lucide-react";
-import { env } from "@/lib/env";
-import { uiCopy } from "@/lib/i18n";
-import { useLanguage } from "@/components/layout/language-provider";
+  cleanLedgerNote,
+  explorerTxUrl,
+  isTxHash,
+  ledgerKind,
+  ledgerLabel,
+  ledgerSign,
+  ledgerTone,
+} from "@/lib/ledger";
+import { cn } from "@/lib/utils";
 
-const CATEGORIES = [
-  "Trade Profit",
-  "Trade Loss",
-  "Deposit",
-  "Withdrawal",
-  "Trading Fee",
-  "Staking Yield",
-];
-
+const CATEGORIES = ["Trade Profit", "Trade Loss", "Deposit", "Withdrawal", "Trading Fee", "Staking Yield"];
 const COMMON_PAIRS = ["BNB/USDT", "BTC/USDT", "ETH/USDT", "SOL/USDT", "USDT"];
+type Filter = "all" | "trades" | "deposit" | "withdrawal";
+
+/** PnL of a settled prediction, using the same rules the backend grader uses. */
+function predictionOutcome(prediction: PaperPrediction) {
+  const isManual = prediction.model_version === "manual" || prediction.summary?.startsWith("[Manual Swap]");
+  const hasPrices = prediction.settlement_price !== null && prediction.entry_price !== null;
+  const priceDiff = hasPrices
+    ? Number((Number(prediction.settlement_price) - Number(prediction.entry_price)).toFixed(2))
+    : 0;
+  const pnl = !hasPrices
+    ? Number(prediction.simulated_pnl_usdt) || 0
+    : isManual
+      ? priceDiff
+      : prediction.action === "SELL"
+        ? -priceDiff
+        : priceDiff;
+  const correct = isManual
+    ? priceDiff >= 0
+    : prediction.action === "BUY"
+      ? priceDiff > 0
+      : prediction.action === "SELL"
+        ? priceDiff < 0
+        : priceDiff >= 0;
+  return { isManual, pnl, correct };
+}
 
 export default function FinancePage() {
-  const { language, t } = useLanguage();
-  const copy = uiCopy[language];
+  const { language } = useLanguage();
+  const tr = useTr();
   const { isConnected, address } = useAccount();
   const targetWallet = address ? address.toLowerCase() : "";
 
-  const [transactions, setTransactions] = useState<any[]>([]);
-  const [paperPredictions, setPaperPredictions] = useState<PaperPrediction[]>(
-    [],
-  );
-  const [paperError, setPaperError] = useState<string | null>(null);
-  const [filterType, setFilterType] = useState<
-    "all" | "trades" | "deposit" | "withdrawal"
-  >("all");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [showAddModal, setShowAddModal] = useState(false);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [paperPredictions, setPaperPredictions] = useState<PaperPrediction[]>([]);
+  const [paperError, setPaperError] = useState(false);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [query, setQuery] = useState("");
+  const [showAdd, setShowAdd] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [supabaseConnected, setSupabaseConnected] = useState<boolean | null>(
-    null,
-  );
+  const [dbConnected, setDbConnected] = useState<boolean | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<Transaction | null>(null);
+  const [newTx, setNewTx] = useState({ category: "Trade Profit", amount: "", pair: "BNB/USDT", note: "" });
 
-  const [newTx, setNewTx] = useState({
-    category: "Trade Profit",
-    amount: "",
-    pair: "BNB/USDT",
-    note: "",
-    is_income: true,
-  });
-
-  // Fetch real data from Supabase via backend API
   const fetchLedger = async (showLoading = true) => {
     if (!targetWallet) {
       setTransactions([]);
       setPaperPredictions([]);
-      setPaperError(null);
-      setIsLoading(false);
-      setIsRefreshing(false);
-      setSupabaseConnected(true);
+      setPaperError(false);
+      setDbConnected(null);
       return;
     }
     if (showLoading) setIsLoading(true);
     setIsRefreshing(true);
     try {
-      let predictionFetchFailed = false;
-      const [res, paperResult] = await Promise.all([
+      let predictionFailed = false;
+      const [res, paper] = await Promise.all([
         getTransactions(targetWallet, 100),
-        getPaperPredictions(targetWallet, 100).catch((error) => {
-          predictionFetchFailed = true;
-          console.error("Could not fetch paper predictions:", error);
+        getPaperPredictions(targetWallet, 100).catch(() => {
+          predictionFailed = true;
           return { predictions: [] as PaperPrediction[] };
         }),
       ]);
-      setSupabaseConnected(true);
-      setPaperPredictions(paperResult.predictions);
-      setPaperError(
-        predictionFetchFailed
-          ? "Jalankan backend/migrations/paper-trading.sql di Supabase untuk mengaktifkan evaluasi model."
-          : null,
-      );
-      if (res.transactions) {
-        setTransactions(
-          res.transactions.map((t) => ({
-            ...t,
-            hash: t.tx_hash || "",
-          })),
-        );
-      } else {
-        setTransactions([]);
-      }
+      setDbConnected(true);
+      setPaperPredictions(paper.predictions);
+      setPaperError(predictionFailed);
+      setTransactions(res.transactions ?? []);
     } catch (err) {
-      console.error("Could not fetch Supabase transactions:", err);
-      setSupabaseConnected(false);
+      console.error("Could not fetch transactions:", err);
+      setDbConnected(false);
       setTransactions([]);
       setPaperPredictions([]);
     } finally {
@@ -128,712 +123,325 @@ export default function FinancePage() {
   };
 
   useEffect(() => {
-    fetchLedger(true);
+    void fetchLedger(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetWallet]);
 
-  // Calculate Trading Specific Metrics
-  const totalDeposit = transactions
-    .filter((t) => t.category === "Deposit")
-    .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
-
-  const totalWithdrawal = transactions
-    .filter((t) => t.category === "Withdrawal")
-    .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
-
-  const totalProfits = transactions
-    .filter(
-      (t) => t.category === "Trade Profit" || t.category === "Staking Yield",
-    )
-    .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
-
-  const totalLosses = transactions
-    .filter((t) => t.category === "Trade Loss" || t.category === "Trading Fee")
-    .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
-  const settledPaper = paperPredictions.filter(
-    (prediction) => prediction.settled_at,
-  );
-  const settledPaperTrades = settledPaper.filter(
-    (prediction) => prediction.action !== "HOLD",
-  );
-  const paperNetPnl = settledPaperTrades.reduce((sum, prediction) => {
-    const isManual =
-      prediction.model_version === "manual" ||
-      prediction.summary?.startsWith("[Manual Swap]");
-    const hasPrices =
-      prediction.settlement_price !== null && prediction.entry_price !== null;
-    const priceDiff = hasPrices
-      ? Number(
-          (
-            Number(prediction.settlement_price) - Number(prediction.entry_price)
-          ).toFixed(2),
-        )
-      : 0;
-    const pnl = !hasPrices
-      ? Number(prediction.simulated_pnl_usdt) || 0
-      : isManual
-        ? priceDiff
-        : prediction.action === "SELL"
-          ? -priceDiff
-          : priceDiff;
-    return sum + pnl;
-  }, 0);
-  const paperTradeAccuracy = settledPaperTrades.length
-    ? (settledPaperTrades.filter((prediction) => prediction.direction_correct)
-        .length /
-        settledPaperTrades.length) *
-      100
-    : null;
-  const paperTradeCoverage = settledPaper.length
-    ? (settledPaperTrades.length / settledPaper.length) * 100
-    : null;
-
-  const netPnL = totalProfits - totalLosses;
+  /* ── derived figures ── */
+  const sum = (categories: string[]) =>
+    transactions.filter((t) => categories.includes(t.category)).reduce((s, t) => s + (Number(t.amount) || 0), 0);
+  const totalDeposit = sum(["Deposit"]);
+  const totalWithdrawal = sum(["Withdrawal"]);
+  const netPnL = sum(["Trade Profit", "Staking Yield"]) - sum(["Trade Loss", "Trading Fee"]);
   const activeBalance = totalDeposit - totalWithdrawal + netPnL;
+  const winCount = transactions.filter((t) => t.category === "Trade Profit").length;
+  const lossCount = transactions.filter((t) => t.category === "Trade Loss").length;
+  const winRate = winCount + lossCount > 0 ? (winCount / (winCount + lossCount)) * 100 : null;
 
-  const winCount = transactions.filter(
-    (t) => t.category === "Trade Profit",
-  ).length;
-  const lossCount = transactions.filter(
-    (t) => t.category === "Trade Loss",
-  ).length;
-  const totalTrades = winCount + lossCount;
-  const winRate =
-    totalTrades > 0 ? ((winCount / totalTrades) * 100).toFixed(1) : "0.0";
+  const settled = paperPredictions.filter((p) => p.settled_at);
+  const settledTrades = settled.filter((p) => p.action !== "HOLD");
+  const paperNetPnl = settledTrades.reduce((s, p) => s + predictionOutcome(p).pnl, 0);
+  const paperAccuracy = settledTrades.length
+    ? (settledTrades.filter((p) => p.direction_correct).length / settledTrades.length) * 100
+    : null;
 
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return transactions.filter((tx) => {
+      const kind = ledgerKind(tx.category);
+      const matchesFilter =
+        filter === "all" ||
+        (filter === "trades" && (tx.category === "Trade Profit" || tx.category === "Trade Loss" || kind === "swap")) ||
+        (filter === "deposit" && kind === "deposit") ||
+        (filter === "withdrawal" && kind === "withdrawal");
+      const matchesQuery =
+        !q ||
+        tx.category.toLowerCase().includes(q) ||
+        String(tx.note || "").toLowerCase().includes(q) ||
+        String(tx.pair || "").toLowerCase().includes(q);
+      return matchesFilter && matchesQuery;
+    });
+  }, [transactions, filter, query]);
+
+  /* ── mutations ── */
   const handleAdd = async () => {
-    if (!newTx.amount || !newTx.category) return;
-    const randomHex =
-      "0x" +
-      Math.random().toString(16).slice(2, 6) +
-      "..." +
-      Math.random().toString(16).slice(2, 6);
-
-    // Automatically set is_income based on trading category
-    const isIncome =
-      newTx.category === "Trade Profit" ||
-      newTx.category === "Deposit" ||
-      newTx.category === "Staking Yield";
-
-    const optimisticTx = {
+    const amount = parseFloat(newTx.amount);
+    if (!amount || !targetWallet) return;
+    const isIncome = ["Trade Profit", "Deposit", "Staking Yield"].includes(newTx.category);
+    const optimistic: Transaction = {
       id: `tx-${Date.now()}`,
       user_address: targetWallet,
       category: newTx.category,
-      amount: parseFloat(newTx.amount),
+      amount,
       is_income: isIncome,
-      pair: newTx.pair || "BNB/USDT",
-      note: newTx.note || `${newTx.category} Execution`,
-      hash: randomHex,
-      tx_hash: randomHex,
+      pair: newTx.pair,
+      note: newTx.note || ledgerLabel(newTx.category, "en"),
       created_at: new Date().toISOString(),
     };
+    setTransactions((prev) => [optimistic, ...prev]);
+    setShowAdd(false);
+    setNewTx({ category: "Trade Profit", amount: "", pair: "BNB/USDT", note: "" });
 
-    setTransactions([optimisticTx, ...transactions]);
-    setShowAddModal(false);
+    try {
+      const res = await createTransaction({
+        user_address: targetWallet,
+        amount,
+        category: optimistic.category,
+        note: optimistic.note,
+        is_income: isIncome,
+        pair: optimistic.pair,
+      });
+      if (res.transaction) {
+        setTransactions((prev) => prev.map((t) => (t.id === optimistic.id ? res.transaction : t)));
+      }
+    } catch (err) {
+      console.error("Failed to save entry:", err);
+      setTransactions((prev) => prev.filter((t) => t.id !== optimistic.id));
+    }
+  };
 
-    // Save to Supabase backend
-    if (targetWallet) {
+  const handleDelete = async (tx: Transaction) => {
+    setPendingDelete(null);
+    setTransactions((prev) => prev.filter((t) => t.id !== tx.id));
+    if (!tx.id.startsWith("tx-")) {
       try {
-        const res = await createTransaction({
-          user_address: targetWallet,
-          amount: parseFloat(newTx.amount),
-          category: newTx.category,
-          note: newTx.note || `${newTx.category} Execution`,
-          is_income: isIncome,
-          pair: newTx.pair || "BNB/USDT",
-          tx_hash: randomHex,
-        });
-
-        if (res.transaction) {
-          setTransactions((prev) =>
-            prev.map((t) =>
-              t.id === optimisticTx.id
-                ? { ...res.transaction, hash: randomHex }
-                : t,
-            ),
-          );
-        }
+        await deleteTransaction(tx.id);
       } catch (err) {
-        console.error("Failed to persist to Supabase:", err);
+        console.error("Failed to delete entry:", err);
+        void fetchLedger(false);
       }
     }
+  };
 
-    setNewTx({
-      category: "Trade Profit",
-      amount: "",
-      pair: "BNB/USDT",
-      note: "",
-      is_income: true,
+  const dateFmt = (iso: string, withTime = false) =>
+    new Date(iso).toLocaleString(language === "id" ? "id-ID" : "en-US", {
+      day: "numeric",
+      month: "short",
+      year: withTime ? undefined : "numeric",
+      hour: withTime ? "2-digit" : undefined,
+      minute: withTime ? "2-digit" : undefined,
     });
-  };
-
-  const handleDelete = async (id: string) => {
-    setTransactions(transactions.filter((t) => t.id !== id));
-    if (targetWallet && !id.startsWith("tx-")) {
-      try {
-        await deleteTransaction(id);
-      } catch (err) {
-        console.error("Failed to delete from Supabase:", err);
-      }
-    }
-  };
-
-  const filteredTransactions = transactions.filter((tx) => {
-    let matchesFilter = true;
-    if (filterType === "trades") {
-      matchesFilter =
-        tx.category === "Trade Profit" || tx.category === "Trade Loss";
-    } else if (filterType === "deposit") {
-      matchesFilter = tx.category === "Deposit";
-    } else if (filterType === "withdrawal") {
-      matchesFilter = tx.category === "Withdrawal";
-    }
-
-    const matchesSearch =
-      tx.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      tx.note.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (tx.pair && tx.pair.toLowerCase().includes(searchQuery.toLowerCase()));
-
-    return matchesFilter && matchesSearch;
-  });
 
   return (
-    <div className="space-y-8 animate-fade-in font-sans">
-      {/* Top Header */}
-      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2 mb-1">
-            <span className="text-[11px] font-mono uppercase px-2 py-0.5 rounded bg-[#26A17B]/15 text-[#00D492] font-semibold border border-[#26A17B]/30">
-              {t("institutionalLedger")}
-            </span>
-
-            {/* Supabase Real-time Connection Indicator */}
-            <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono border transition-all ${
-                supabaseConnected
-                  ? "bg-[#26A17B]/15 text-[#00D492] border-[#26A17B]/30"
-                  : supabaseConnected === false
-                    ? "bg-rose-500/15 text-rose-400 border-rose-500/30"
-                    : "bg-white/5 text-gray-400 border-white/10"
-              }`}
-            >
-              <Database className="w-3 h-3" />
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${supabaseConnected ? "bg-[#00D492] animate-pulse" : "bg-gray-500"}`}
-              />
-              {supabaseConnected
-                ? t("supabaseConnectedRecords", { count: transactions.length })
-                : t("connectingSupabase")}
-            </span>
-
+    <div className="space-y-6">
+      <PageHeader
+        title={tr("Journal", "Jurnal")}
+        description={tr(
+          "Capital movements and trades for your wallet, and how the model's past calls actually played out.",
+          "Pergerakan modal dan trade untuk wallet Anda, serta hasil nyata dari keputusan model sebelumnya.",
+        )}
+        actions={
+          <>
+            {targetWallet && (
+              <button
+                type="button"
+                onClick={() => void fetchLedger(false)}
+                disabled={isRefreshing}
+                className="btn-ghost btn-sm"
+              >
+                <RefreshCw className={cn("h-3.5 w-3.5", isRefreshing && "animate-spin")} />
+                {tr("Refresh", "Muat ulang")}
+              </button>
+            )}
             <button
-              onClick={() => fetchLedger(false)}
-              disabled={isRefreshing}
-              className="p-1 px-1.5 rounded-md text-gray-400 hover:text-white hover:bg-white/5 transition-all text-[11px] font-mono flex items-center gap-1 border border-white/5"
-              title={t("sync")}
+              type="button"
+              onClick={() => setShowAdd(true)}
+              disabled={!targetWallet}
+              className="btn-primary btn-sm"
             >
-              <RefreshCw
-                className={`w-3 h-3 ${isRefreshing ? "animate-spin text-[#00D492]" : ""}`}
-              />
-              <span>{t("sync")}</span>
+              <Plus className="h-3.5 w-3.5" />
+              {tr("Add entry", "Tambah entri")}
             </button>
-          </div>
+          </>
+        }
+      />
 
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
-            {t("tradingJournalTitle")}
-          </h1>
-          <p className="text-xs sm:text-sm text-gray-400">
-            {t("tradingJournalSubtitle")}
-          </p>
-        </div>
+      {!isConnected && (
+        <Callout tone="info">
+          {tr("Connect a wallet to load its journal.", "Hubungkan wallet untuk memuat jurnalnya.")}
+        </Callout>
+      )}
+      {dbConnected === false && (
+        <Callout tone="down" action={<button className="btn-secondary btn-sm" onClick={() => void fetchLedger()}>{tr("Retry", "Coba lagi")}</button>}>
+          {tr("Couldn't reach the journal database. Is the backend running?", "Tidak bisa terhubung ke database jurnal. Apakah backend berjalan?")}
+        </Callout>
+      )}
 
-        <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
-          <ConnectWallet />
-          <button
-            onClick={() => setShowAddModal(true)}
-            className="px-4 py-2.5 rounded-xl bg-[#26A17B] text-black text-xs sm:text-sm font-bold hover:bg-[#00D492] transition-all flex items-center gap-2 shadow-lg shadow-[#26A17B]/20 active:scale-95"
-          >
-            <Plus className="w-4 h-4 stroke-[3]" /> {t("recordTradeCapital")}
-          </button>
-        </div>
-      </div>
-
-      {/* KPI Stats (Quant Trading Architecture) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <QuantStat
-          title={t("netRealizedPnL")}
-          value={`${netPnL >= 0 ? "+" : ""}$${netPnL.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-          change={`${winRate}% ${t("winRate")} (${winCount}W / ${lossCount}L)`}
-          isPositive={netPnL >= 0}
-          sublabel={t("winRateClosed")}
-          icon={<TrendingUp className="w-4 h-4" />}
-          tag={t("realized")}
+      <StatRow>
+        <Stat
+          label={tr("Balance", "Saldo")}
+          value={fmtUsd(activeBalance)}
+          hint={tr("deposits − withdrawals + PnL", "setoran − penarikan + PnL")}
         />
-        <QuantStat
-          title={t("activeTradingEquity")}
-          value={`$${activeBalance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-          change="(Dep - Wd) + PnL"
-          isPositive={activeBalance >= 0}
-          sublabel={t("bscProof")}
-          icon={<Wallet className="w-4 h-4" />}
-          tag={t("capital")}
+        <Stat
+          label={tr("Realised PnL", "PnL terealisasi")}
+          value={fmtSignedUsd(netPnL)}
+          valueTone={toneOf(netPnL)}
+          hint={
+            winRate === null
+              ? tr("no closed trades", "belum ada trade ditutup")
+              : `${winRate.toFixed(1)}% win · ${winCount}W ${lossCount}L`
+          }
         />
-        <QuantStat
-          title={t("totalDeposited")}
-          value={`$${totalDeposit.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-          change={language === "id" ? "Arus Masuk" : "Capital Inflow"}
-          isPositive={true}
-          sublabel={language === "id" ? "Margin Trading" : "Trading Margin"}
-          icon={<ArrowDownLeft className="w-4 h-4" />}
-          tag={t("depositCategory")}
-        />
-        <QuantStat
-          title={t("totalWithdrawn")}
-          value={`$${totalWithdrawal.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-          change={language === "id" ? "Realisasi Profit" : "Profit Realized"}
-          isPositive={false}
-          sublabel={language === "id" ? "Ke Cold Storage" : "To Cold Storage"}
-          icon={<ArrowUpRight className="w-4 h-4" />}
-          tag={t("withdrawalCategory")}
-        />
-      </div>
+        <Stat label={tr("Deposited", "Disetor")} value={fmtUsd(totalDeposit)} />
+        <Stat label={tr("Withdrawn", "Ditarik")} value={fmtUsd(totalWithdrawal)} />
+      </StatRow>
 
-      {/* Transactions Table Section */}
-      <div className="glass-card p-4 sm:p-6 border border-[#1E2738]">
-        {/* Table Controls / Filters */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
-          <div className="flex items-center gap-2">
-            <h2 className="text-base sm:text-lg font-bold text-white">
-              {t("journalHistory")}
-            </h2>
-            <span className="text-xs font-mono text-gray-500 bg-white/[0.04] px-2 py-0.5 rounded-full">
-              {filteredTransactions.length} entries
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
-            {/* Search Input */}
-            <div className="relative flex-1 sm:w-60">
-              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
-              <input
-                type="text"
-                placeholder={t("searchPlaceholder")}
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 bg-[#080B11] border border-[#1E2738] rounded-xl text-xs text-white placeholder-gray-500 focus:outline-none focus:border-[#26A17B]/60 transition-all font-mono"
-              />
-            </div>
-
-            {/* Filter Tabs */}
-            <div className="flex items-center bg-[#080B11] p-1 rounded-xl border border-[#1E2738] text-xs font-mono overflow-x-auto max-w-full">
-              <button
-                onClick={() => setFilterType("all")}
-                className={`px-3 py-1 rounded-lg transition-all shrink-0 ${
-                  filterType === "all"
-                    ? "bg-[#26A17B] text-black font-bold"
-                    : "text-gray-400 hover:text-white"
-                }`}
-              >
-                {t("filterAll")}
-              </button>
-              <button
-                onClick={() => setFilterType("trades")}
-                className={`px-3 py-1 rounded-lg transition-all shrink-0 ${
-                  filterType === "trades"
-                    ? "bg-[#00D492]/20 text-[#00D492] font-semibold border border-[#00D492]/30"
-                    : "text-gray-400 hover:text-white"
-                }`}
-              >
-                {t("filterTrades")} (PnL)
-              </button>
-              <button
-                onClick={() => setFilterType("deposit")}
-                className={`px-3 py-1 rounded-lg transition-all shrink-0 ${
-                  filterType === "deposit"
-                    ? "bg-blue-500/20 text-blue-400 font-semibold border border-blue-500/30"
-                    : "text-gray-400 hover:text-white"
-                }`}
-              >
-                {t("filterDeposit")}
-              </button>
-              <button
-                onClick={() => setFilterType("withdrawal")}
-                className={`px-3 py-1 rounded-lg transition-all shrink-0 ${
-                  filterType === "withdrawal"
-                    ? "bg-amber-500/20 text-amber-400 font-semibold border border-amber-500/30"
-                    : "text-gray-400 hover:text-white"
-                }`}
-              >
-                {t("filterWithdrawal")}
-              </button>
-            </div>
+      {/* Ledger */}
+      <Panel
+        title={tr("Entries", "Entri")}
+        meta={
+          dbConnected ? (
+            <StatusDot tone="up">
+              {filtered.length} / {transactions.length}
+            </StatusDot>
+          ) : undefined
+        }
+        bodyClassName="p-0"
+      >
+        <div className="flex flex-col gap-3 border-b border-line px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <Segmented<Filter>
+            label={tr("Filter entries", "Filter entri")}
+            size="sm"
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { value: "all", label: tr("All", "Semua") },
+              { value: "trades", label: tr("Trades", "Trade") },
+              { value: "deposit", label: tr("Deposits", "Setoran") },
+              { value: "withdrawal", label: tr("Withdrawals", "Penarikan") },
+            ]}
+          />
+          <div className="relative sm:w-64">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-3" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={tr("Search note, pair, category", "Cari catatan, pair, kategori")}
+              aria-label={tr("Search entries", "Cari entri")}
+              className="field h-8 pl-8 text-[13px]"
+            />
           </div>
         </div>
 
-        {/* Ledger — Mobile Cards + Desktop Table */}
         {isLoading ? (
-          <div className="py-16 flex flex-col items-center justify-center text-gray-500 gap-3">
-            <RefreshCw className="w-6 h-6 animate-spin text-[#00D492]" />
-            <span className="text-xs font-mono text-gray-400">
-              {language === "id"
-                ? "Menyinkronkan transaksi dengan database Supabase..."
-                : "Synchronizing records with Supabase database..."}
-            </span>
+          <div className="space-y-px p-4">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="h-10 animate-pulse rounded bg-raised/60" />
+            ))}
           </div>
-        ) : filteredTransactions.length === 0 ? (
-          <div className="py-16 flex flex-col items-center justify-center text-gray-500 gap-2">
-            <Database className="w-8 h-8 text-gray-600 mb-1" />
-            <span className="text-sm font-medium text-gray-300">
-              {copy.noTransactions}
-            </span>
-            <span className="text-xs font-mono text-gray-500">
-              {copy.recordTransaction}
-            </span>
-          </div>
+        ) : filtered.length === 0 ? (
+          <EmptyState
+            className="px-4"
+            title={
+              transactions.length === 0
+                ? tr("No entries yet", "Belum ada entri")
+                : tr("Nothing matches this filter", "Tidak ada yang cocok dengan filter ini")
+            }
+            description={
+              transactions.length === 0
+                ? tr(
+                    "Deposits and swaps from the live agent are recorded automatically. You can also add an entry by hand.",
+                    "Setoran dan swap dari agen live tercatat otomatis. Anda juga bisa menambah entri manual.",
+                  )
+                : undefined
+            }
+          />
         ) : (
           <>
-            {/* Mobile Card Layout */}
-            <div className="md:hidden space-y-3">
-              {filteredTransactions.map((tx) => {
-                const isGain =
-                  tx.category === "Trade Profit" ||
-                  tx.category === "Staking Yield";
-                const isLoss = tx.category === "Trade Loss";
-                const isDep = tx.category === "Deposit";
-                const isWd = tx.category === "Withdrawal";
-                const isLiveTrade = tx.category === "Live Trade";
-
-                const categoryDisplay =
-                  tx.category === "Trade Profit"
-                    ? t("tradeProfitCategory")
-                    : tx.category === "Trade Loss"
-                      ? t("tradeLossCategory")
-                      : tx.category === "Deposit"
-                        ? t("depositCategory")
-                        : tx.category === "Withdrawal"
-                          ? t("withdrawalCategory")
-                          : tx.category === "Trading Fee"
-                            ? t("tradingFeeCategory")
-                            : tx.category === "Staking Yield"
-                              ? t("stakingYieldCategory")
-                              : tx.category;
-
-                const cleanNote = String(tx.note || "")
-                  .replace(/^\[PancakeSwap On-Chain\]\s*/, "")
-                  .replace(/\s*[—-]\s*Ditukar\s*/, " · ")
-                  .replace(/\s*\.\s*Reasoning:[\s\S]*$/, "")
-                  .replace(/\s+menjadi\s+/, " → ")
-                  .replace(/\bBNBUSDT\b/g, "BNB/USDT");
-                const hasValidTxHash = /^0x[a-fA-F0-9]{64}$/.test(tx.hash);
-                const explorerBase = String(tx.pair || "").startsWith("t")
-                  ? "https://testnet.bscscan.com"
-                  : "https://bscscan.com";
-
+            {/* Mobile list */}
+            <ul className="md:hidden">
+              {filtered.map((tx) => {
+                const kind = ledgerKind(tx.category);
+                const tone = ledgerTone[kind];
                 return (
-                  <div
-                    key={tx.id}
-                    className="p-4 rounded-xl bg-[#080B11] border border-white/5 space-y-3"
-                  >
-                    {/* Top: Icon + Note + Amount */}
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-start gap-3 min-w-0 flex-1">
-                        <div
-                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
-                            isGain
-                              ? "bg-[#00D492]/10 border-[#00D492]/30 text-[#00D492]"
-                              : isLoss
-                                ? "bg-rose-500/10 border-rose-500/30 text-rose-400"
-                                : isDep
-                                  ? "bg-blue-500/10 border-blue-500/30 text-blue-400"
-                                  : "bg-amber-500/10 border-amber-500/30 text-amber-400"
-                          }`}
-                        >
-                          {isGain && (
-                            <ArrowUpRight className="w-4 h-4 stroke-[2.5]" />
-                          )}
-                          {isLoss && (
-                            <ArrowDownRight className="w-4 h-4 stroke-[2.5]" />
-                          )}
-                          {isDep && (
-                            <ArrowDownLeft className="w-4 h-4 stroke-[2.5]" />
-                          )}
-                          {isWd && (
-                            <ArrowUpRight className="w-4 h-4 stroke-[2.5]" />
-                          )}
-                          {!isGain && !isLoss && !isDep && !isWd && (
-                            <Coins className="w-4 h-4" />
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="font-semibold text-sm text-white truncate">
-                            {cleanNote}
-                          </div>
-                          <div className="text-[11px] font-mono text-gray-500 flex items-center gap-1.5 mt-0.5">
-                            <Clock className="w-3 h-3 shrink-0" />
-                            {new Date(tx.created_at).toLocaleDateString(
-                              language === "id" ? "id-ID" : "en-US",
-                              {
-                                day: "numeric",
-                                month: "short",
-                                year: "numeric",
-                              },
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <div
-                          className={`font-mono font-bold text-sm ${
-                            isGain || isDep
-                              ? "text-[#00D492]"
-                              : isLiveTrade
-                                ? "text-gray-300"
-                                : "text-rose-400"
-                          }`}
-                        >
-                          {isLiveTrade ? "" : isGain || isDep ? "+" : "-"}$
-                          {tx.amount.toLocaleString("en-US", {
-                            minimumFractionDigits: 2,
-                            maximumFractionDigits: 2,
-                          })}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Bottom: Badges + Hash + Delete */}
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/5">
-                      <div className="flex items-center gap-2 flex-wrap min-w-0">
-                        <span className="font-mono text-[10px] text-[#00D492] font-semibold bg-[#26A17B]/10 px-1.5 py-0.5 rounded border border-[#26A17B]/20 shrink-0">
-                          {tx.pair || "BNB/USDT"}
-                        </span>
-                        <span
-                          className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-mono border shrink-0 ${
-                            isGain
-                              ? "bg-[#00D492]/10 text-[#00D492] border-[#00D492]/30"
-                              : isLoss
-                                ? "bg-rose-500/10 text-rose-400 border-rose-500/30"
-                                : isDep
-                                  ? "bg-blue-500/10 text-blue-400 border-blue-500/30"
-                                  : "bg-amber-500/10 text-amber-400 border-amber-500/30"
-                          }`}
-                        >
-                          {categoryDisplay}
-                        </span>
-                        {hasValidTxHash && (
-                          <a
-                            href={`${explorerBase}/tx/${tx.hash}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 font-mono text-[10px] text-gray-500 hover:text-[#00D492] transition-colors"
-                          >
-                            {`${tx.hash.slice(0, 6)}...${tx.hash.slice(-4)}`}
-                            <ExternalLink className="w-2.5 h-2.5" />
+                  <li key={tx.id} className="flex items-start justify-between gap-3 border-b border-line/60 px-4 py-3 last:border-b-0">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm text-ink">{cleanLedgerNote(tx.note) || ledgerLabel(tx.category, language)}</div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-3">
+                        <Badge tone={tone}>{ledgerLabel(tx.category, language)}</Badge>
+                        <span>{tx.pair || "BNB/USDT"}</span>
+                        <span>{dateFmt(tx.created_at)}</span>
+                        {isTxHash(tx.tx_hash) && (
+                          <a href={explorerTxUrl(tx.tx_hash, tx.pair)} target="_blank" rel="noreferrer" className="font-mono hover:text-ink">
+                            {shortHash(tx.tx_hash)}
                           </a>
                         )}
                       </div>
-                      <button
-                        onClick={() => handleDelete(tx.id)}
-                        className="p-1.5 rounded-lg text-gray-500 hover:text-rose-400 hover:bg-rose-500/10 transition-all shrink-0"
-                        title={t("delete")}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
+                    </div>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <span className={cn("num text-sm", tone === "up" ? "text-up" : tone === "down" ? "text-down" : "text-ink")}>
+                        {ledgerSign(kind)}
+                        {fmtUsd(Number(tx.amount))}
+                      </span>
+                      <button type="button" onClick={() => setPendingDelete(tx)} className="icon-btn h-7 w-7" aria-label={tr("Delete entry", "Hapus entri")}>
+                        <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
-                  </div>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
 
-            {/* Desktop Table Layout */}
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-left">
+            {/* Desktop table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="data-table">
                 <thead>
-                  <tr className="border-b border-white/5 text-[11px] font-mono uppercase text-gray-500 tracking-wider">
-                    <th className="pb-3 pl-2 w-[30%]">{t("colStrategyNote")}</th>
-                    <th className="pb-3 w-[10%]">{t("pairLabel")}</th>
-                    <th className="pb-3 w-[12%]">{t("categoryLabel")}</th>
-                    <th className="pb-3 w-[20%]">{t("colProofHash")}</th>
-                    <th className="pb-3 text-right w-[18%]">{t("colAmount")}</th>
-                    <th className="pb-3 text-right pr-2 w-[10%]">
-                      {t("colActions")}
-                    </th>
+                  <tr>
+                    <th className="pl-4">{tr("Date", "Tanggal")}</th>
+                    <th>{tr("Note", "Catatan")}</th>
+                    <th>{tr("Type", "Jenis")}</th>
+                    <th>Pair</th>
+                    <th>{tr("Transaction", "Transaksi")}</th>
+                    <th className="text-right">{tr("Amount", "Jumlah")}</th>
+                    <th className="w-10 pr-4" aria-label={tr("Actions", "Aksi")} />
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-white/[0.03]">
-                  {filteredTransactions.map((tx) => {
-                    const isGain =
-                      tx.category === "Trade Profit" ||
-                      tx.category === "Staking Yield";
-                    const isLoss = tx.category === "Trade Loss";
-                    const isDep = tx.category === "Deposit";
-                    const isWd = tx.category === "Withdrawal";
-                    const isLiveTrade = tx.category === "Live Trade";
-
-                    const categoryDisplay =
-                      tx.category === "Trade Profit"
-                        ? t("tradeProfitCategory")
-                        : tx.category === "Trade Loss"
-                          ? t("tradeLossCategory")
-                          : tx.category === "Deposit"
-                            ? t("depositCategory")
-                            : tx.category === "Withdrawal"
-                              ? t("withdrawalCategory")
-                              : tx.category === "Trading Fee"
-                                ? t("tradingFeeCategory")
-                                : tx.category === "Staking Yield"
-                                  ? t("stakingYieldCategory")
-                                  : tx.category;
-
-                    const cleanNote = String(tx.note || "")
-                      .replace(/^\[PancakeSwap On-Chain\]\s*/, "")
-                      .replace(/\s*[—-]\s*Ditukar\s*/, " · ")
-                      .replace(/\s*\.\s*Reasoning:[\s\S]*$/, "")
-                      .replace(/\s+menjadi\s+/, " → ")
-                      .replace(/\bBNBUSDT\b/g, "BNB/USDT");
-                    const hasValidTxHash = /^0x[a-fA-F0-9]{64}$/.test(tx.hash);
-                    const explorerBase = String(tx.pair || "").startsWith("t")
-                      ? "https://testnet.bscscan.com"
-                      : "https://bscscan.com";
-
+                <tbody>
+                  {filtered.map((tx) => {
+                    const kind = ledgerKind(tx.category);
+                    const tone = ledgerTone[kind];
                     return (
-                      <tr
-                        key={tx.id}
-                        className="hover:bg-white/[0.02] transition-colors group"
-                      >
-                        {/* Type & Note */}
-                        <td className="py-4 pl-2">
-                          <div className="flex items-center gap-3">
-                            <div
-                              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
-                                isGain
-                                  ? "bg-[#00D492]/10 border-[#00D492]/30 text-[#00D492]"
-                                  : isLoss
-                                    ? "bg-rose-500/10 border-rose-500/30 text-rose-400"
-                                    : isDep
-                                      ? "bg-blue-500/10 border-blue-500/30 text-blue-400"
-                                      : "bg-amber-500/10 border-amber-500/30 text-amber-400"
-                              }`}
-                            >
-                              {isGain && (
-                                <ArrowUpRight className="w-4 h-4 stroke-[2.5]" />
-                              )}
-                              {isLoss && (
-                                <ArrowDownRight className="w-4 h-4 stroke-[2.5]" />
-                              )}
-                              {isDep && (
-                                <ArrowDownLeft className="w-4 h-4 stroke-[2.5]" />
-                              )}
-                              {isWd && (
-                                <ArrowUpRight className="w-4 h-4 stroke-[2.5]" />
-                              )}
-                              {!isGain && !isLoss && !isDep && !isWd && (
-                                <Coins className="w-4 h-4" />
-                              )}
-                            </div>
-                            <div className="min-w-0">
-                              <div className="font-semibold text-sm text-white truncate">
-                                {cleanNote}
-                              </div>
-                              <div className="text-[11px] font-mono text-gray-500 flex items-center gap-1.5 mt-0.5">
-                                <Clock className="w-3 h-3 shrink-0" />
-                                {new Date(tx.created_at).toLocaleDateString(
-                                  language === "id" ? "id-ID" : "en-US",
-                                  {
-                                    day: "numeric",
-                                    month: "short",
-                                    year: "numeric",
-                                  },
-                                )}
-                              </div>
-                            </div>
+                      <tr key={tx.id} className="group">
+                        <td className="num whitespace-nowrap pl-4 text-ink-3">{dateFmt(tx.created_at)}</td>
+                        <td className="max-w-[320px]">
+                          <div className="truncate text-ink" title={cleanLedgerNote(tx.note)}>
+                            {cleanLedgerNote(tx.note) || "—"}
                           </div>
                         </td>
-
-                        {/* Pair */}
-                        <td className="py-4">
-                          <span className="font-mono text-xs text-[#00D492] font-semibold bg-[#26A17B]/10 px-2 py-0.5 rounded border border-[#26A17B]/20">
-                            {tx.pair || "BNB/USDT"}
-                          </span>
+                        <td>
+                          <Badge tone={tone}>{ledgerLabel(tx.category, language)}</Badge>
                         </td>
-
-                        {/* Category Badge */}
-                        <td className="py-4">
-                          <span
-                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-mono border whitespace-nowrap ${
-                              isGain
-                                ? "bg-[#00D492]/10 text-[#00D492] border-[#00D492]/30"
-                                : isLoss
-                                  ? "bg-rose-500/10 text-rose-400 border-rose-500/30"
-                                  : isDep
-                                    ? "bg-blue-500/10 text-blue-400 border-blue-500/30"
-                                    : "bg-amber-500/10 text-amber-400 border-amber-500/30"
-                            }`}
-                          >
-                            {categoryDisplay}
-                          </span>
-                        </td>
-
-                        {/* BSC On-Chain Proof */}
-                        <td className="py-4">
-                          {hasValidTxHash ? (
+                        <td className="whitespace-nowrap text-ink-2">{tx.pair || "BNB/USDT"}</td>
+                        <td>
+                          {isTxHash(tx.tx_hash) ? (
                             <a
-                              href={`${explorerBase}/tx/${tx.hash}`}
+                              href={explorerTxUrl(tx.tx_hash, tx.pair)}
                               target="_blank"
                               rel="noreferrer"
-                              title={tx.hash}
-                              className="inline-flex items-center gap-1.5 font-mono text-xs text-gray-400 hover:text-[#00D492] transition-colors"
+                              title={tx.tx_hash}
+                              className="inline-flex items-center gap-1 font-mono text-xs text-ink-2 hover:text-ink"
                             >
-                              <span>{`${tx.hash.slice(0, 10)}...${tx.hash.slice(-8)}`}</span>
-                              <ExternalLink className="w-3 h-3 text-gray-500 group-hover:text-[#00D492]" />
+                              {shortHash(tx.tx_hash, 8, 6)}
+                              <ExternalLink className="h-3 w-3" />
                             </a>
                           ) : (
-                            <span className="font-mono text-xs text-gray-600">
-                              —
-                            </span>
+                            <span className="text-xs text-ink-3">{tr("off-chain", "off-chain")}</span>
                           )}
                         </td>
-
-                        {/* Amount */}
-                        <td className="py-4 text-right">
-                          <div
-                            className={`font-mono font-bold text-base ${
-                              isGain || isDep
-                                ? "text-[#00D492]"
-                                : isLiveTrade
-                                  ? "text-gray-300"
-                                  : "text-rose-400"
-                            }`}
-                          >
-                            {isLiveTrade ? "" : isGain || isDep ? "+" : "-"}$
-                            {tx.amount.toLocaleString("en-US", {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 2,
-                            })}
-                          </div>
-                          <div className="text-[10px] font-mono text-gray-500">
-                            {isLiveTrade
-                              ? language === "id"
-                                ? "Swap on-chain · bukan PnL"
-                                : "On-chain swap · not PnL"
-                              : tx.category === "Deposit"
-                                ? language === "id"
-                                  ? "Modal Masuk"
-                                  : "Capital In"
-                                : tx.category === "Withdrawal"
-                                  ? language === "id"
-                                    ? "Modal Keluar"
-                                    : "Capital Out"
-                                  : categoryDisplay}
-                          </div>
+                        <td className={cn("num whitespace-nowrap text-right", tone === "up" ? "text-up" : tone === "down" ? "text-down" : "text-ink")}>
+                          {ledgerSign(kind)}
+                          {fmtUsd(Number(tx.amount))}
                         </td>
-
-                        {/* Delete Action */}
-                        <td className="py-4 text-right pr-2">
+                        <td className="pr-4 text-right">
                           <button
-                            onClick={() => handleDelete(tx.id)}
-                            className="p-1.5 rounded-lg text-gray-500 hover:text-rose-400 hover:bg-rose-500/10 opacity-40 group-hover:opacity-100 transition-all"
-                            title={t("delete")}
+                            type="button"
+                            onClick={() => setPendingDelete(tx)}
+                            className="icon-btn h-7 w-7 opacity-0 focus:opacity-100 group-hover:opacity-100"
+                            aria-label={tr("Delete entry", "Hapus entri")}
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </td>
                       </tr>
@@ -844,210 +452,109 @@ export default function FinancePage() {
             </div>
           </>
         )}
-      </div>
+      </Panel>
 
-      <section className="glass-card p-4 sm:p-6 border border-[#1E2738]">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-          <div>
-            <h2 className="text-base sm:text-lg font-bold text-white">
-              Evaluasi Model · Paper Trading
-            </h2>
-            <p className="text-xs text-gray-500 mt-1">
-              Prediksi BNB/USDT dibandingkan dengan harga Binance setelah 24
-              jam; tidak ada dana on-chain yang dihitung.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-4 text-xs font-mono">
-            <span className="text-gray-400">
-              Selesai <b className="text-white">{settledPaper.length}</b>
-            </span>
-
-            <span className="text-gray-400">
-              Trade{" "}
-              <b className="text-white">
-                {paperTradeCoverage !== null
-                  ? `${settledPaperTrades.length} (${paperTradeCoverage.toFixed(1)}%)`
-                  : "—"}
-              </b>
-            </span>
-            <span className="text-gray-400">
-              Akurasi trade{" "}
-              <b className="text-white">
-                {paperTradeAccuracy !== null
-                  ? `${paperTradeAccuracy.toFixed(1)}%`
-                  : "—"}
-              </b>
-            </span>
-            <span className="text-gray-400">
-              PnL simulasi{" "}
-              <b
-                className={
-                  paperNetPnl >= 0 ? "text-emerald-400" : "text-rose-400"
-                }
-              >
-                {paperNetPnl >= 0 ? "+" : ""}${paperNetPnl.toFixed(2)}
-              </b>
-            </span>
-          </div>
+      {/* Model scorecard */}
+      <Panel
+        title={tr("Model scorecard", "Rapor model")}
+        meta={tr("paper trades, graded against Binance", "paper trade, dinilai terhadap harga Binance")}
+        bodyClassName="p-0"
+      >
+        <div className="grid grid-cols-2 gap-4 border-b border-line px-4 py-4 sm:grid-cols-4">
+          <Stat label={tr("Settled", "Selesai")} value={String(settled.length)} hint={`${paperPredictions.length - settled.length} ${tr("pending", "menunggu")}`} />
+          <Stat
+            label={tr("Took a position", "Mengambil posisi")}
+            value={String(settledTrades.length)}
+            hint={settled.length ? `${((settledTrades.length / settled.length) * 100).toFixed(0)}% ${tr("of calls", "dari keputusan")}` : undefined}
+          />
+          <Stat label={tr("Direction right", "Arah benar")} value={paperAccuracy === null ? "—" : `${paperAccuracy.toFixed(1)}%`} />
+          <Stat label={tr("Simulated PnL", "PnL simulasi")} value={fmtSignedUsd(paperNetPnl)} valueTone={toneOf(paperNetPnl)} />
         </div>
+
         {paperError && (
-          <p className="text-xs text-amber-400 mb-3">{paperError}</p>
+          <div className="px-4 pt-4">
+            <Callout tone="warn">
+              {tr(
+                "Prediction history isn't available. Run backend/migrations/paper-trading.sql on Supabase to enable it.",
+                "Riwayat prediksi belum tersedia. Jalankan backend/migrations/paper-trading.sql di Supabase untuk mengaktifkannya.",
+              )}
+            </Callout>
+          </div>
         )}
+
         {paperPredictions.length === 0 ? (
-          <p className="py-6 text-center text-xs text-gray-500">
-            Belum ada prediksi tersimpan.
-          </p>
+          <EmptyState
+            className="px-4"
+            title={tr("No predictions stored", "Belum ada prediksi tersimpan")}
+            description={tr(
+              "Each analysis cycle on the live agent page stores one prediction here.",
+              "Setiap siklus analisis di halaman agen live menyimpan satu prediksi di sini.",
+            )}
+          />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1300px] text-left">
+            <table className="data-table min-w-[860px]">
               <thead>
-                <tr className="border-b border-white/5 text-[10px] font-mono uppercase text-gray-500">
-                  <th className="py-2">Waktu</th>
-                  <th>Prediksi</th>
-                  <th>Peluang model</th>
-                  <th>Skor faktor model</th>
-                  <th>MC naik 24h</th>
-                  <th>5m Δ</th>
+                <tr>
+                  <th className="pl-4">{tr("Time", "Waktu")}</th>
+                  <th>{tr("Call", "Keputusan")}</th>
+                  <th className="text-right">{tr("Model P(up)", "Model P(naik)")}</th>
+                  <th className="text-right">MC P(up)</th>
+                  <th className="text-right">5m</th>
                   <th>Fear & Greed</th>
-                  <th>BNB/USDT</th>
-                  <th>Hasil</th>
-                  <th className="text-right">PnL simulasi</th>
+                  <th className="text-right">{tr("Entry → settle", "Masuk → hasil")}</th>
+                  <th>{tr("Result", "Hasil")}</th>
+                  <th className="pr-4 text-right">PnL</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/[0.03]">
-                {paperPredictions.map((prediction) => {
-                  const pending = !prediction.settled_at;
-                  const isManual =
-                    prediction.model_version === "manual" ||
-                    prediction.summary?.startsWith("[Manual Swap]");
-
-                  // Selisih harga aktual: settlement_price - entry_price
-                  const hasPrices =
-                    prediction.settlement_price !== null &&
-                    prediction.entry_price !== null;
-                  const priceDiff = hasPrices
-                    ? Number(
-                        (
-                          Number(prediction.settlement_price) -
-                          Number(prediction.entry_price)
-                        ).toFixed(2),
-                      )
-                    : 0;
-
-                  // PnL adalah selisih harga langsung:
-                  // - BUY: untung jika harga naik (+priceDiff)
-                  // - HOLD: untung jika aset naik (+priceDiff)
-                  // - SELL (AI): jika harga naik maka minus (-priceDiff), jika harga turun maka untung (-priceDiff)
-                  // - SELL (Manual): untung jika harga jual lebih tinggi (+priceDiff)
-                  const pnl = !hasPrices
-                    ? Number(prediction.simulated_pnl_usdt) || 0
-                    : isManual
-                      ? priceDiff
-                      : prediction.action === "SELL"
-                        ? -priceDiff
-                        : priceDiff;
-
-                  const isCorrect =
-                    isManual
-                      ? priceDiff >= 0
-                      : prediction.action === "BUY"
-                        ? priceDiff > 0
-                        : prediction.action === "SELL"
-                          ? priceDiff < 0
-                          : priceDiff >= 0;
-
-                  const result = pending
-                    ? "Pending"
-                    : isManual
-                      ? prediction.action === "SELL"
-                        ? isCorrect
-                          ? "SELL tepat"
-                          : "SELL meleset"
-                        : isCorrect
-                          ? "BUY tepat"
-                          : "BUY meleset"
-                      : prediction.action === "HOLD"
-                        ? isCorrect
-                          ? "HOLD tepat"
-                          : "HOLD meleset"
-                        : prediction.action === "BUY"
-                          ? isCorrect
-                            ? "BUY tepat"
-                            : "BUY meleset"
-                          : isCorrect
-                            ? "SELL tepat"
-                            : "SELL meleset";
+              <tbody>
+                {paperPredictions.map((p) => {
+                  const pending = !p.settled_at;
+                  const { isManual, pnl, correct } = predictionOutcome(p);
+                  const factors = p.gemini_factor_scores;
                   return (
-                    <tr key={prediction.id} className="text-xs">
-                      <td className="py-3 font-mono text-gray-400">
-                        {new Date(prediction.predicted_at).toLocaleString(
-                          language === "id" ? "id-ID" : "en-US",
-                        )}
-                      </td>
-                      <td
-                        className={`font-bold ${prediction.action === "BUY" ? "text-emerald-400" : prediction.action === "SELL" ? "text-rose-400" : "text-gray-300"}`}
-                      >
-                        {isManual ? (
-                          <span className="inline-flex items-center gap-1.5">
-                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 uppercase">
-                              Manual
+                    <tr key={p.id}>
+                      <td className="num whitespace-nowrap pl-4 text-ink-3">{dateFmt(p.predicted_at, true)}</td>
+                      <td className="whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Badge tone={p.action === "BUY" ? "up" : p.action === "SELL" ? "down" : "neutral"}>{p.action}</Badge>
+                          {isManual ? (
+                            <span className="text-xs text-ink-3">{tr("manual", "manual")}</span>
+                          ) : (
+                            <span
+                              className="num text-xs text-ink-3"
+                              title={
+                                factors?.momentum_5m !== undefined
+                                  ? `5m ${factors.momentum_5m.toFixed(2)} · RSI ${factors.rsi?.toFixed(2) ?? "—"} · Vol ${factors.volume?.toFixed(2) ?? "—"} · F&G ${factors.sentiment?.toFixed(2) ?? "—"} · MC ${factors.monte_carlo_24h?.toFixed(2) ?? "—"}`
+                                  : undefined
+                              }
+                            >
+                              {Number(p.confidence).toFixed(0)}%
                             </span>
-                            <span>{prediction.action}</span>
-                          </span>
+                          )}
+                        </span>
+                      </td>
+                      <td className="num text-right text-ink-2">{Number(p.gemini_up_probability).toFixed(1)}%</td>
+                      <td className="num text-right text-ink-2">{(Number(p.monte_carlo_probability_up) * 100).toFixed(1)}%</td>
+                      <td className={cn("num text-right", toneOf(Number(p.change_5m_pct)) === "down" ? "text-down" : "text-ink-2")}>
+                        {fmtPct(Number(p.change_5m_pct), 3)}
+                      </td>
+                      <td className="whitespace-nowrap text-ink-2">
+                        {p.fear_greed_index === null ? "—" : `${p.fear_greed_index} ${p.fear_greed_label || ""}`}
+                      </td>
+                      <td className="num whitespace-nowrap text-right text-ink-2">
+                        {fmtUsd(Number(p.entry_price))}
+                        {p.settlement_price !== null && <span className="text-ink-3"> → {fmtUsd(Number(p.settlement_price))}</span>}
+                      </td>
+                      <td>
+                        {pending ? (
+                          <Badge tone="warn">{tr("Pending", "Menunggu")}</Badge>
                         ) : (
-                          <>
-                            {prediction.action}{" "}
-                            <span className="font-normal text-gray-500">
-                              · {Number(prediction.confidence).toFixed(1)}%
-                            </span>
-                          </>
+                          <Badge tone={correct ? "up" : "down"}>{correct ? tr("Right", "Tepat") : tr("Wrong", "Meleset")}</Badge>
                         )}
                       </td>
-                      <td>
-                        {Number(prediction.gemini_up_probability).toFixed(1)}%
-                      </td>
-                      <td className="font-mono text-[10px] text-gray-400 whitespace-nowrap">
-                        {prediction.gemini_factor_scores?.momentum_5m !==
-                        undefined
-                          ? `5m ${prediction.gemini_factor_scores.momentum_5m.toFixed(2)} · RSI ${prediction.gemini_factor_scores.rsi?.toFixed(2) ?? "—"} · Vol ${prediction.gemini_factor_scores.volume?.toFixed(2) ?? "—"} · F&G ${prediction.gemini_factor_scores.sentiment?.toFixed(2) ?? "—"} · MC ${prediction.gemini_factor_scores.monte_carlo_24h?.toFixed(2) ?? "—"}`
-                          : "Skor historis tidak tersedia"}
-                      </td>
-                      <td>
-                        {(
-                          Number(prediction.monte_carlo_probability_up) * 100
-                        ).toFixed(1)}
-                        %
-                      </td>
-                      <td>{Number(prediction.change_5m_pct).toFixed(3)}%</td>
-                      <td>
-                        {prediction.fear_greed_index === null
-                          ? "—"
-                          : `${prediction.fear_greed_index} · ${prediction.fear_greed_label || ""}`}
-                      </td>
-                      <td className="font-mono text-gray-400">
-                        ${Number(prediction.entry_price).toFixed(2)}
-                        {prediction.settlement_price !== null &&
-                          ` → $${Number(prediction.settlement_price).toFixed(2)}`}
-                      </td>
-                      <td
-                        className={
-                          pending
-                            ? "text-amber-400"
-                            : isManual
-                              ? "text-cyan-400 font-medium"
-                              : isCorrect
-                                ? "text-emerald-400 font-medium"
-                                : "text-rose-400 font-medium"
-                        }
-                      >
-                        {result}
-                      </td>
-                      <td
-                        className={`text-right font-mono ${pending ? "text-gray-500" : pnl >= 0 ? "text-emerald-400" : "text-rose-400"}`}
-                      >
-                        {pending
-                          ? "—"
-                          : `${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}`}
+                      <td className={cn("num pr-4 text-right", pending ? "text-ink-3" : pnl >= 0 ? "text-up" : "text-down")}>
+                        {pending ? "—" : fmtSignedUsd(pnl)}
                       </td>
                     </tr>
                   );
@@ -1056,152 +563,123 @@ export default function FinancePage() {
             </table>
           </div>
         )}
-        <p className="text-[10px] text-gray-600 mt-3">
-          Evaluasi independen memakai eksposur 1 BNB per sinyal (dinilai dalam
-          USDT saat prediksi) dan biaya round-trip 0,2%. Akumulasi PnL per
-          sinyal bukan saldo portfolio atau transaksi on-chain.
+        <p className="border-t border-line px-4 py-3 text-xs leading-relaxed text-ink-3">
+          {tr(
+            "Each signal is graded as a 1 BNB position valued in USDT at prediction time, with 0.2% round-trip fees. This is an accuracy measure, not a portfolio balance or an on-chain trade.",
+            "Setiap sinyal dinilai sebagai posisi 1 BNB (dalam USDT saat prediksi) dengan biaya round-trip 0,2%. Ini ukuran akurasi, bukan saldo portofolio atau transaksi on-chain.",
+          )}
         </p>
-      </section>
+      </Panel>
 
-      {/* Add Trade/Capital Dialog */}
-      {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-md animate-fade-in p-4">
-          <div className="glass-card p-6 md:p-8 w-full max-w-md border border-[#26A17B]/30 shadow-2xl shadow-black/80 animate-slide-up">
-            <div className="flex items-center justify-between mb-6 pb-4 border-b border-white/5">
-              <div>
-                <h3 className="text-xl font-bold text-white">
-                  {t("addNewRecordTitle")}
-                </h3>
-                <p className="text-xs text-gray-400 mt-0.5">
-                  {language === "id"
-                    ? "Catat deposit, penarikan, atau PnL trading ke jurnal BSC Anda."
-                    : "Append deposit, withdrawal, or trade PnL to your BSC journal."}
-                </p>
-              </div>
+      {/* Add entry */}
+      <Modal
+        open={showAdd}
+        onClose={() => setShowAdd(false)}
+        title={tr("Add journal entry", "Tambah entri jurnal")}
+        description={tr(
+          "For activity that happened outside Nexa. Agent swaps and deposits are recorded automatically.",
+          "Untuk aktivitas di luar Nexa. Swap dan setoran agen tercatat otomatis.",
+        )}
+        footer={
+          <>
+            <button type="button" className="btn-ghost" onClick={() => setShowAdd(false)}>
+              {tr("Cancel", "Batal")}
+            </button>
+            <button type="button" className="btn-primary" onClick={handleAdd} disabled={!parseFloat(newTx.amount)}>
+              {tr("Save entry", "Simpan entri")}
+            </button>
+          </>
+        }
+      >
+        <Field label={tr("Type", "Jenis")}>
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+            {CATEGORIES.map((cat) => (
               <button
-                onClick={() => setShowAddModal(false)}
-                className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-white/5 transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Category Selector */}
-            <div className="mb-4">
-              <label className="text-xs font-mono text-gray-400 mb-2 block uppercase">
-                {t("categoryLabel")}
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                {CATEGORIES.map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setNewTx({ ...newTx, category: cat })}
-                    className={`p-2.5 rounded-xl border text-xs font-mono font-medium transition-all text-left flex items-center justify-between ${
-                      newTx.category === cat
-                        ? "bg-[#26A17B]/20 border-[#26A17B] text-[#00D492]"
-                        : "bg-[#080B11] border-[#1E2738] text-gray-400 hover:border-gray-600 hover:text-white"
-                    }`}
-                  >
-                    <span>
-                      {cat === "Trade Profit"
-                        ? t("tradeProfitCategory")
-                        : cat === "Trade Loss"
-                          ? t("tradeLossCategory")
-                          : cat === "Deposit"
-                            ? t("depositCategory")
-                            : cat === "Withdrawal"
-                              ? t("withdrawalCategory")
-                              : cat === "Trading Fee"
-                                ? t("tradingFeeCategory")
-                                : cat === "Staking Yield"
-                                  ? t("stakingYieldCategory")
-                                  : cat}
-                    </span>
-                    {newTx.category === cat && (
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Pair & Amount */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
-              <div>
-                <label className="text-xs font-mono text-gray-400 mb-2 block uppercase">
-                  {t("pairLabel")}
-                </label>
-                <select
-                  value={newTx.pair}
-                  onChange={(e) => setNewTx({ ...newTx, pair: e.target.value })}
-                  className="w-full px-3 py-2.5 bg-[#080B11] border border-[#1E2738] rounded-xl text-white font-mono text-xs focus:outline-none focus:border-[#26A17B]/60 transition-all"
-                >
-                  {COMMON_PAIRS.map((p) => (
-                    <option key={p} value={p}>
-                      {p}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-xs font-mono text-gray-400 mb-2 block uppercase">
-                  {t("amountUsdtLabel")}
-                </label>
-                <div className="relative">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 font-mono text-xs text-gray-400">
-                    $
-                  </span>
-                  <input
-                    type="number"
-                    step="any"
-                    value={newTx.amount}
-                    onChange={(e) =>
-                      setNewTx({ ...newTx, amount: e.target.value })
-                    }
-                    placeholder="250.00"
-                    className="w-full pl-8 pr-3 py-2 bg-[#080B11] border border-[#1E2738] rounded-xl text-white font-mono text-xs placeholder-gray-600 focus:outline-none focus:border-[#26A17B]/60 transition-all"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Strategy / Note */}
-            <div className="mb-6">
-              <label className="text-xs font-mono text-gray-400 mb-2 block uppercase">
-                {t("strategyNoteLabel")}
-              </label>
-              <input
-                type="text"
-                value={newTx.note}
-                onChange={(e) => setNewTx({ ...newTx, note: e.target.value })}
-                placeholder={t("notePlaceholder")}
-                className="w-full px-4 py-2.5 bg-[#080B11] border border-[#1E2738] rounded-xl text-white text-xs placeholder-gray-600 focus:outline-none focus:border-[#26A17B]/60 transition-all"
-              />
-            </div>
-
-            {/* Actions */}
-            <div className="flex items-center justify-end gap-3 pt-4 border-t border-white/5">
-              <button
+                key={cat}
                 type="button"
-                onClick={() => setShowAddModal(false)}
-                className="px-4 py-2 rounded-xl text-xs font-mono text-gray-400 hover:text-white hover:bg-white/5 transition-all"
+                aria-pressed={newTx.category === cat}
+                onClick={() => setNewTx({ ...newTx, category: cat })}
+                className={cn(
+                  "h-8 rounded border px-2 text-[13px] transition-colors",
+                  newTx.category === cat
+                    ? "border-ink-3 bg-raised text-ink"
+                    : "border-line-strong text-ink-2 hover:border-ink-3 hover:text-ink",
+                )}
               >
-                {t("cancel")}
+                {ledgerLabel(cat, language)}
               </button>
-              <button
-                type="button"
-                onClick={handleAdd}
-                disabled={!newTx.amount}
-                className="px-6 py-2.5 rounded-xl bg-[#26A17B] text-black font-bold text-xs font-mono hover:bg-[#00D492] transition-all shadow-lg shadow-[#26A17B]/20 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {t("saveToLedger")}
-              </button>
-            </div>
+            ))}
           </div>
+        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Pair" htmlFor="entry-pair">
+            <select
+              id="entry-pair"
+              value={newTx.pair}
+              onChange={(e) => setNewTx({ ...newTx, pair: e.target.value })}
+              className="field"
+            >
+              {COMMON_PAIRS.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label={tr("Amount (USDT)", "Jumlah (USDT)")} htmlFor="entry-amount">
+            <input
+              id="entry-amount"
+              type="number"
+              inputMode="decimal"
+              step="any"
+              min="0"
+              value={newTx.amount}
+              onChange={(e) => setNewTx({ ...newTx, amount: e.target.value })}
+              placeholder="0.00"
+              className="field num"
+            />
+          </Field>
         </div>
-      )}
+        <Field label={tr("Note (optional)", "Catatan (opsional)")} htmlFor="entry-note">
+          <input
+            id="entry-note"
+            type="text"
+            value={newTx.note}
+            onChange={(e) => setNewTx({ ...newTx, note: e.target.value })}
+            placeholder={tr("e.g. Closed BNB long at resistance", "mis. Tutup long BNB di resistance")}
+            className="field"
+          />
+        </Field>
+      </Modal>
+
+      {/* Delete confirm */}
+      <Modal
+        open={pendingDelete !== null}
+        onClose={() => setPendingDelete(null)}
+        title={tr("Delete this entry?", "Hapus entri ini?")}
+        description={
+          pendingDelete && isTxHash(pendingDelete.tx_hash)
+            ? tr(
+                "This removes it from the Nexa journal only. The on-chain transaction stays on BscScan.",
+                "Ini hanya menghapus dari jurnal Nexa. Transaksi on-chain tetap ada di BscScan.",
+              )
+            : tr("This can't be undone.", "Tindakan ini tidak bisa dibatalkan.")
+        }
+        footer={
+          <>
+            <button type="button" className="btn-ghost" onClick={() => setPendingDelete(null)}>
+              {tr("Cancel", "Batal")}
+            </button>
+            <button
+              type="button"
+              className="btn bg-down text-white hover:bg-down/90"
+              onClick={() => pendingDelete && void handleDelete(pendingDelete)}
+            >
+              {tr("Delete", "Hapus")}
+            </button>
+          </>
+        }
+      />
     </div>
   );
 }

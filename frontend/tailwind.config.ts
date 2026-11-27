@@ -1,69 +1,66 @@
 import type { Config } from "tailwindcss";
 
+/**
+ * Nexa design tokens.
+ *
+ * Rules the palette is built around:
+ * - Surfaces are warm neutral greys, not blue-black.
+ * - `brand` (the logo green) is for the logo and the single primary action
+ *   on a screen. It is not a decoration colour.
+ * - `up` / `down` only ever describe a number going up or down.
+ * - `warn` is for things that need attention (agent paused, missing config).
+ */
 const config: Config = {
-  content: [
-    "./src/app/**/*.{ts,tsx}",
-    "./src/components/**/*.{ts,tsx}",
-  ],
+  content: ["./src/app/**/*.{ts,tsx}", "./src/components/**/*.{ts,tsx}"],
   theme: {
     extend: {
       colors: {
-        background: "#080B11",
-        surface: "#0D121C",
-        "surface-light": "#141C2B",
-        border: "#1E2738",
-        accent: {
-          DEFAULT: "#26A17B", // USDT Tether Green
-          light: "#00D492",   // Mint Emerald Highlight
-          dark: "#1A7357",    // Deep Emerald
+        canvas: "#0B0C0D",
+        panel: "#111214",
+        raised: "#17191B",
+        line: "#222428",
+        "line-strong": "#30333A",
+        ink: {
+          DEFAULT: "#ECECE9",
+          2: "#A6A8AC",
+          3: "#6E7177",
         },
-        tether: {
-          DEFAULT: "#26A17B",
-          glow: "#00D492",
-          dark: "#145942",
+        brand: {
+          DEFAULT: "#1FA675",
+          hover: "#25BC86",
+          ink: "#04140E",
         },
-        success: "#00D492",
-        danger: "#F43F5E",
-        warning: "#F59E0B",
+        up: "#3CC48F",
+        down: "#F0646F",
+        warn: "#E2A93B",
+        info: "#7AA7F0",
       },
       fontFamily: {
-        sans: ["Inter", "system-ui", "sans-serif"],
-        mono: ["JetBrains Mono", "Fira Code", "monospace"],
+        sans: ["var(--font-sans)", "system-ui", "sans-serif"],
+        mono: ["var(--font-mono)", "ui-monospace", "monospace"],
       },
-      backgroundImage: {
-        "gradient-radial": "radial-gradient(var(--tw-gradient-stops))",
-        "gradient-accent": "linear-gradient(135deg, #26A17B 0%, #00D492 100%)",
-        "gradient-success": "linear-gradient(135deg, #26A17B 0%, #10B981 100%)",
-        "gradient-danger": "linear-gradient(135deg, #F43F5E 0%, #EC4899 100%)",
+      fontSize: {
+        "2xs": ["0.6875rem", { lineHeight: "1rem" }],
       },
-      animation: {
-        "fade-in": "fadeIn 0.5s ease-out",
-        "slide-up": "slideUp 0.5s ease-out",
-        "slide-right": "slideRight 0.3s ease-out",
-        "pulse-glow": "pulseGlow 2s ease-in-out infinite",
-        "float": "float 6s ease-in-out infinite",
+      borderRadius: {
+        DEFAULT: "6px",
+        md: "6px",
+        lg: "8px",
+        xl: "10px",
       },
       keyframes: {
-        fadeIn: {
-          "0%": { opacity: "0" },
-          "100%": { opacity: "1" },
+        "fade-in": {
+          from: { opacity: "0" },
+          to: { opacity: "1" },
         },
-        slideUp: {
-          "0%": { opacity: "0", transform: "translateY(20px)" },
-          "100%": { opacity: "1", transform: "translateY(0)" },
+        "drawer-in": {
+          from: { transform: "translateX(16px)", opacity: "0" },
+          to: { transform: "translateX(0)", opacity: "1" },
         },
-        slideRight: {
-          "0%": { opacity: "0", transform: "translateX(-20px)" },
-          "100%": { opacity: "1", transform: "translateX(0)" },
-        },
-        pulseGlow: {
-          "0%, 100%": { boxShadow: "0 0 20px rgba(38, 161, 123, 0.3)" },
-          "50%": { boxShadow: "0 0 40px rgba(38, 161, 123, 0.6)" },
-        },
-        float: {
-          "0%, 100%": { transform: "translateY(0)" },
-          "50%": { transform: "translateY(-10px)" },
-        },
+      },
+      animation: {
+        "fade-in": "fade-in 160ms ease-out",
+        "drawer-in": "drawer-in 200ms ease-out",
       },
     },
   },

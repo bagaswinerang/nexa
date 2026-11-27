@@ -37,14 +37,14 @@ export function Web3ProviderContent({
           <RainbowKitProvider
             locale="en"
             theme={darkTheme({
-              accentColor: "#26A17B",
-              accentColorForeground: "black",
-              borderRadius: "medium",
+              accentColor: "#1FA675",
+              accentColorForeground: "#04140E",
+              borderRadius: "small",
               fontStack: "system",
-              overlayBlur: "small",
+              overlayBlur: "none",
             })}
           >
-            {mounted ? children : <div className="min-h-screen bg-[#080B11]" />}
+            {mounted ? children : <div className="min-h-screen bg-canvas" />}
           </RainbowKitProvider>
         </QueryClientProvider>
       </WagmiProvider>

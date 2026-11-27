@@ -1,120 +1,123 @@
-@import url("https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap");
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
-  * {
-    box-sizing: border-box;
-    margin: 0;
-    padding: 0;
-  }
-
   html {
-    scroll-behavior: smooth;
+    color-scheme: dark;
   }
 
   body {
-    @apply bg-background text-white font-sans antialiased;
+    @apply bg-canvas text-ink font-sans antialiased;
+    font-feature-settings: "ss01", "cv05";
   }
 
-  /* Custom scrollbar */
+  ::selection {
+    background: rgba(31, 166, 117, 0.35);
+  }
+
+  :focus-visible {
+    outline: 2px solid #1fa675;
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
   ::-webkit-scrollbar {
-    width: 6px;
+    width: 8px;
+    height: 8px;
   }
-
   ::-webkit-scrollbar-track {
-    @apply bg-background;
+    background: transparent;
   }
-
   ::-webkit-scrollbar-thumb {
-    @apply bg-surface-light rounded-full;
+    background: #2a2c31;
+    border-radius: 8px;
+    border: 2px solid #0b0c0d;
   }
 
-  ::-webkit-scrollbar-thumb:hover {
-    @apply bg-border;
+  /* Hide number spinners: amounts are typed, not nudged. */
+  input[type="number"]::-webkit-outer-spin-button,
+  input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type="number"] {
+    -moz-appearance: textfield;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 }
 
 @layer components {
-  /* Institutional dark card effect */
-  .glass-card {
-    @apply bg-[#0D121C] border border-[#1E2738] rounded-2xl;
+  /* Figures line up in columns. */
+  .num {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
   }
 
-  .glass-card-hover {
-    @apply glass-card transition-all duration-300 hover:bg-[#111724] hover:border-[#26A17B]/40 hover:shadow-lg hover:shadow-[#26A17B]/10;
+  .panel {
+    @apply rounded-lg border border-line bg-panel;
   }
 
-  /* Gradient text */
-  .gradient-text {
-    @apply bg-clip-text text-transparent bg-gradient-to-r from-[#00D492] via-[#26A17B] to-emerald-400;
+  .label {
+    @apply text-xs text-ink-3;
   }
 
-  /* Button styles */
+  /* Buttons */
+  .btn {
+    @apply inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded px-3.5 text-sm font-medium
+      transition-colors disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .btn-sm {
+    @apply h-8 px-3 text-[13px];
+  }
   .btn-primary {
-    @apply px-6 py-3 bg-[#26A17B] rounded-xl font-bold text-black 
-           transition-all duration-300 hover:bg-[#00D492] hover:shadow-lg hover:shadow-[#00D492]/25
-           active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply btn bg-brand text-brand-ink hover:bg-brand-hover;
   }
-
   .btn-secondary {
-    @apply px-6 py-3 bg-surface border border-border rounded-xl font-medium text-white
-           transition-all duration-300 hover:bg-surface-light hover:border-accent/30
-           active:scale-[0.98];
+    @apply btn border border-line-strong bg-raised text-ink hover:border-ink-3;
   }
-
   .btn-ghost {
-    @apply px-4 py-2 rounded-xl font-medium text-gray-400
-           transition-all duration-200 hover:text-white hover:bg-white/5;
+    @apply btn text-ink-2 hover:bg-raised hover:text-ink;
+  }
+  .btn-buy {
+    @apply btn bg-up/15 text-up ring-1 ring-inset ring-up/30 hover:bg-up/25;
+  }
+  .btn-sell {
+    @apply btn bg-down/15 text-down ring-1 ring-inset ring-down/30 hover:bg-down/25;
+  }
+  .icon-btn {
+    @apply inline-flex h-8 w-8 items-center justify-center rounded text-ink-3 transition-colors hover:bg-raised hover:text-ink
+      disabled:opacity-40;
   }
 
-  /* Input styles */
-  .input-field {
-    @apply w-full px-4 py-3 bg-surface border border-border rounded-xl text-white
-           placeholder:text-gray-500 outline-none transition-all duration-300
-           focus:border-accent/50 focus:ring-2 focus:ring-accent/20;
+  /* Form fields */
+  .field {
+    @apply h-9 w-full rounded border border-line-strong bg-canvas px-3 text-sm text-ink placeholder:text-ink-3
+      transition-colors focus:border-ink-3 focus:outline-none;
   }
 
-  /* Stat card */
-  .stat-card {
-    @apply glass-card p-6 flex flex-col gap-2;
+  /* Tables */
+  .data-table {
+    @apply w-full text-left text-sm;
   }
-
-  /* Sidebar nav item */
-  .nav-item {
-    @apply flex items-center gap-3 px-4 py-3 rounded-xl text-gray-400 font-medium
-           transition-all duration-200 hover:text-white hover:bg-white/5 cursor-pointer;
+  .data-table th {
+    @apply whitespace-nowrap border-b border-line px-3 py-2 text-xs font-normal text-ink-3;
   }
-
-  .nav-item-active {
-    @apply nav-item text-white bg-accent/10 border border-accent/20;
+  .data-table td {
+    @apply border-b border-line/60 px-3 py-2.5 align-top;
   }
-
-  /* Pulse dot */
-  .pulse-dot {
-    @apply w-2 h-2 rounded-full bg-success animate-pulse;
+  .data-table tbody tr:last-child td {
+    @apply border-b-0;
   }
-}
-
-@layer utilities {
-  .text-balance {
-    text-wrap: balance;
-  }
-
-  /* Animated gradient border */
-  .gradient-border {
-    position: relative;
-  }
-
-  .gradient-border::before {
-    content: "";
-    position: absolute;
-    inset: -1px;
-    border-radius: inherit;
-    background: linear-gradient(135deg, #1e8262, #26a17b, #00d492);
-    z-index: -1;
-    opacity: 0.5;
+  .data-table tbody tr:hover td {
+    @apply bg-raised/50;
   }
 }

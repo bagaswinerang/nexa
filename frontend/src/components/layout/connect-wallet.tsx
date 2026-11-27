@@ -7,7 +7,7 @@ import dynamic from "next/dynamic";
 const ConnectWalletContent = dynamic(() => import("./connect-wallet-content"), {
   ssr: false,
   loading: () => (
-    <div className="h-10 w-32 rounded-xl bg-white/5 animate-pulse shrink-0" />
+    <div className="h-9 w-36 shrink-0 rounded border border-line bg-panel" />
   ),
 });
 

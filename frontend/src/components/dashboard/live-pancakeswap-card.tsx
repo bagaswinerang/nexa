@@ -1,56 +1,49 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import {
-  Zap,
-  ExternalLink,
-  Wallet,
-  Coins,
-  RefreshCw,
-  Play,
-  CheckCircle2,
-  AlertCircle,
-  Copy,
-  Check,
-  ArrowDownLeft,
-  ArrowUpRight,
-  Plus,
-  Minus,
-  X,
-  ShieldCheck,
-  Loader2,
-  Bot,
-  Cpu,
-} from "lucide-react";
-import {
-  useAccount,
-  usePublicClient,
-  useSendTransaction,
-  useWriteContract,
-} from "wagmi";
+import { ArrowDownToLine, ArrowUpFromLine, Check, Copy, ExternalLink, Loader2, Play, RefreshCw, Square } from "lucide-react";
+import { useAccount, usePublicClient, useSendTransaction, useWriteContract } from "wagmi";
 import { parseEther, parseUnits, type Address } from "viem";
 import {
-  getLiveBalances,
-  executeLiveSwap,
-  executeLiveAutoTrade,
-  getLiveAutoTradeStatus,
-  stopLiveAutoTrade,
-  executeLiveWithdrawal,
-  getTransactionSummary,
-  getPaperPredictions,
-  getTransactions,
   createTransaction,
-  type PaperPrediction,
-  type LiveBalancesResponse,
-  type LiveAutonomousStatus,
+  executeLiveAutoTrade,
+  executeLiveSwap,
+  executeLiveWithdrawal,
+  getLiveAutoTradeStatus,
+  getLiveBalances,
+  getPaperPredictions,
+  getTransactionSummary,
+  getTransactions,
+  stopLiveAutoTrade,
   type LiveAutonomousDecision,
+  type LiveAutonomousStatus,
+  type LiveBalancesResponse,
+  type PaperPrediction,
   type Transaction,
   type TransactionSummary,
 } from "@/lib/api";
 import { TRADING_UI_CONFIG } from "@/config/trading-config";
+import {
+  Badge,
+  Callout,
+  EmptyState,
+  Field,
+  Modal,
+  Panel,
+  Segmented,
+  Stat,
+  StatusDot,
+  fmtNum,
+  fmtUsd,
+  shortHash,
+  useTr,
+  type Tone,
+} from "@/components/ui/kit";
+import { cleanLedgerNote, isTxHash } from "@/lib/ledger";
+import { cn } from "@/lib/utils";
 
-const USDT_TESTNET_ADDRESS =
-  "0x337610d27c682E347C9cD60BD4b3b107C9d34dDd" as Address;
+const USDT_TESTNET_ADDRESS = "0x337610d27c682E347C9cD60BD4b3b107C9d34dDd" as Address;
+const GUARD = TRADING_UI_CONFIG.AI_GUARDRAIL;
 
 const ERC20_TRANSFER_ABI = [
   {
@@ -65,25 +58,27 @@ const ERC20_TRANSFER_ABI = [
   },
 ] as const;
 
-interface LivePancakeSwapCardProps {
-  userAddress: string;
-}
+type Token = "BNB" | "USDT";
+type Action = "BUY" | "SELL" | "HOLD";
 
-type AgentActivityRow = {
+type ActivityRow = {
   id: string;
-  action: "BUY" | "SELL" | "HOLD";
+  action: Action;
   confidence: number | null;
   summary: string;
   timestamp: string;
-  status: string;
+  kind: "pending" | "right" | "wrong" | "manual-right" | "manual-wrong" | "executed" | "skipped" | "swap";
   txHash?: string;
   explorerUrl?: string;
 };
 
-export default function LivePancakeSwapCard({
-  userAddress,
-}: LivePancakeSwapCardProps) {
-  const { isConnected, address } = useAccount();
+type Notice = { tone: Tone; text: string; txHash?: string } | null;
+
+const actionTone = (action?: string): Tone => (action === "BUY" ? "up" : action === "SELL" ? "down" : "neutral");
+
+export default function LivePancakeSwapCard({ userAddress }: { userAddress: string }) {
+  const tr = useTr();
+  const { isConnected } = useAccount();
   const publicClient = usePublicClient();
   const { sendTransactionAsync } = useSendTransaction();
   const { writeContractAsync } = useWriteContract();
@@ -91,35 +86,23 @@ export default function LivePancakeSwapCard({
   const [balances, setBalances] = useState<LiveBalancesResponse | null>(null);
   const [summary, setSummary] = useState<TransactionSummary | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [isSwapping, setIsSwapping] = useState(false);
+  const [swapping, setSwapping] = useState<"BUY" | "SELL" | null>(null);
   const [isAutoExecuting, setIsAutoExecuting] = useState(false);
   const [isAutoRunning, setIsAutoRunning] = useState(false);
   const [isAutoPaused, setIsAutoPaused] = useState(false);
-  const [analysisCycle, setAnalysisCycle] = useState<{
-    state: "idle" | "analyzing" | "error";
-    error?: string;
-    startedAt?: string;
-  }>({ state: "idle" });
+  const [cycle, setCycle] = useState<{ state: "idle" | "analyzing" | "error"; error?: string; startedAt?: string }>({
+    state: "idle",
+  });
   const [copied, setCopied] = useState(false);
-  const [amountUsdt, setAmountUsdt] = useState<number>(
-    TRADING_UI_CONFIG.SWAP.DEFAULT_INPUT_USDT,
-  );
-  const [paperPredictions, setPaperPredictions] = useState<PaperPrediction[]>(
-    [],
-  );
+  const [amountUsdt, setAmountUsdt] = useState(String(TRADING_UI_CONFIG.SWAP.DEFAULT_INPUT_USDT));
+  const [paperPredictions, setPaperPredictions] = useState<PaperPrediction[]>([]);
   const [tradeJournal, setTradeJournal] = useState<Transaction[]>([]);
-  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState(false);
+  const [autoDecisions, setAutoDecisions] = useState<LiveAutonomousDecision[]>([]);
+  const [notice, setNotice] = useState<Notice>(null);
   const lastAutoTradeHashRef = useRef<string | null>(null);
-  const [autoDecisionLogs, setAutoDecisionLogs] = useState<
-    LiveAutonomousDecision[]
-  >([]);
-  const [message, setMessage] = useState<{
-    type: "success" | "error" | "info";
-    text: string;
-    txHash?: string;
-  } | null>(null);
 
-  const [aiAnalysisResult, setAiAnalysisResult] = useState<{
+  const [analysis, setAnalysis] = useState<{
     action: string;
     confidence: number;
     summary: string;
@@ -129,39 +112,30 @@ export default function LivePancakeSwapCard({
     timestamp?: string;
   } | null>(null);
 
-  // Auto Trade Confirmation Modal
-  const [isAutoConfirmOpen, setIsAutoConfirmOpen] = useState(false);
+  const [confirmStart, setConfirmStart] = useState(false);
+  const [depositOpen, setDepositOpen] = useState(false);
+  const [withdrawOpen, setWithdrawOpen] = useState(false);
+  const [depositToken, setDepositToken] = useState<Token>("BNB");
+  const [depositAmount, setDepositAmount] = useState(String(TRADING_UI_CONFIG.DEPOSIT.DEFAULT_BNB));
+  const [withdrawToken, setWithdrawToken] = useState<Token>("USDT");
+  const [withdrawAmount, setWithdrawAmount] = useState(String(TRADING_UI_CONFIG.WITHDRAW.DEFAULT_USDT));
+  const [isSigning, setIsSigning] = useState(false);
 
-  // Deposit & Withdrawal Modal States
-  const [isDepositModalOpen, setIsDepositModalOpen] = useState(false);
-  const [isWithdrawModalOpen, setIsWithdrawModalOpen] = useState(false);
-  const [depositCurrency, setDepositCurrency] = useState<"BNB" | "USDT">("BNB");
-  const [depositAmount, setDepositAmount] = useState<number>(
-    TRADING_UI_CONFIG.DEPOSIT.DEFAULT_BNB,
-  );
-  const [withdrawCurrency, setWithdrawCurrency] = useState<"BNB" | "USDT">(
-    "USDT",
-  );
-  const [withdrawAmount, setWithdrawAmount] = useState<number>(
-    TRADING_UI_CONFIG.WITHDRAW.DEFAULT_USDT,
-  );
-  const [isSigningWallet, setIsSigningWallet] = useState(false);
+  const tokenName = (t: Token) => (t === "BNB" ? "tBNB" : "tUSDT");
+  const needWallet = () => setNotice({ tone: "down", text: tr("Connect your wallet first.", "Hubungkan wallet Anda terlebih dahulu.") });
+
+  /* ───────── data loading ───────── */
 
   const fetchBalancesAndSummary = async () => {
     setIsLoading(true);
     try {
       const [liveBal, userSummary] = await Promise.all([
         getLiveBalances(),
-        userAddress
-          ? getTransactionSummary(userAddress).catch(() => null)
-          : Promise.resolve(null),
+        userAddress ? getTransactionSummary(userAddress).catch(() => null) : Promise.resolve(null),
       ]);
       setBalances(liveBal);
-      if (userSummary) {
-        setSummary(userSummary);
-      } else if (!userAddress) {
-        setSummary(null);
-      }
+      if (userSummary) setSummary(userSummary);
+      else if (!userAddress) setSummary(null);
     } catch (err) {
       console.error("Failed to load balances & summary:", err);
     } finally {
@@ -171,99 +145,78 @@ export default function LivePancakeSwapCard({
 
   const applyAutoStatus = (status?: LiveAutonomousStatus) => {
     if (!status || typeof status.active !== "boolean") {
-      setMessage({
-        type: "error",
-        text: "Status AI Agent tidak valid dari backend. Restart backend lalu coba lagi.",
+      setNotice({
+        tone: "down",
+        text: tr(
+          "The backend returned an invalid agent status. Restart the backend and try again.",
+          "Status agen dari backend tidak valid. Restart backend lalu coba lagi.",
+        ),
       });
       return;
     }
     setIsAutoRunning(status.active);
     setIsAutoPaused(status.paused ?? false);
     const cycleError = status.pause_reason || status.last_error;
-    const isAnalyzing =
+    const analyzing =
       status.is_analyzing ??
-      (status.active &&
-        Boolean(status.last_cycle_at) &&
-        !status.last_recommendation &&
-        !status.last_error);
-    setAnalysisCycle({
-      state: cycleError ? "error" : isAnalyzing ? "analyzing" : "idle",
-      error: cycleError,
-      startedAt: status.last_cycle_at,
-    });
-    if (status.recent_decisions?.length)
-      setAutoDecisionLogs(status.recent_decisions);
+      (status.active && Boolean(status.last_cycle_at) && !status.last_recommendation && !status.last_error);
+    setCycle({ state: cycleError ? "error" : analyzing ? "analyzing" : "idle", error: cycleError, startedAt: status.last_cycle_at });
+    if (status.recent_decisions?.length) setAutoDecisions(status.recent_decisions);
     if (status.last_recommendation) {
-      const decision = status.recent_decisions?.[0];
-      setAiAnalysisResult({
+      setAnalysis({
         action: status.last_recommendation.action,
         confidence: status.last_recommendation.confidence,
         summary: status.last_recommendation.summary,
         reasoning: status.last_recommendation.reasoning,
-        executed: decision?.executed ?? null,
+        executed: status.recent_decisions?.[0]?.executed ?? null,
         source: "session",
         timestamp: status.last_cycle_at,
       });
     }
-    const latestDecision = status.recent_decisions?.[0];
-    if (
-      latestDecision?.executed &&
-      status.last_trade?.success &&
-      status.last_trade.txHash !== lastAutoTradeHashRef.current
-    ) {
+    const latest = status.recent_decisions?.[0];
+    if (latest?.executed && status.last_trade?.success && status.last_trade.txHash !== lastAutoTradeHashRef.current) {
       lastAutoTradeHashRef.current = status.last_trade.txHash;
-      setMessage({
-        type: "success",
-        text: "AI Recommend berhasil dieksekusi di PancakeSwap. Tx Hash terverifikasi di BscScan.",
+      setNotice({
+        tone: "up",
+        text: tr("The agent executed a swap on PancakeSwap.", "Agen mengeksekusi swap di PancakeSwap."),
         txHash: status.last_trade.txHash,
       });
       void fetchBalancesAndSummary();
     }
   };
+
   useEffect(() => {
-    fetchBalancesAndSummary();
+    void fetchBalancesAndSummary();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userAddress]);
 
   useEffect(() => {
     setIsAutoRunning(false);
     setIsAutoPaused(false);
-    setAnalysisCycle({ state: "idle" });
-    setAutoDecisionLogs([]);
+    setCycle({ state: "idle" });
+    setAutoDecisions([]);
     setPaperPredictions([]);
     setTradeJournal([]);
     lastAutoTradeHashRef.current = null;
-    setAiAnalysisResult(null);
-    if (!userAddress) {
-      return;
-    }
+    setAnalysis(null);
+    if (!userAddress) return;
 
     let disposed = false;
-    const refreshAutoStatus = async () => {
+    const refresh = async () => {
       try {
-        const [statusResult, paperResult, transactionResult] =
-          await Promise.all([
-            getLiveAutoTradeStatus(userAddress).catch((error) => {
-              console.error("Failed to load autonomous trading status:", error);
-              return null;
-            }),
-            getPaperPredictions(userAddress, 50).catch(() => null),
-            getTransactions(userAddress, 100).catch(() => null),
-          ]);
+        const [statusResult, paperResult, txResult] = await Promise.all([
+          getLiveAutoTradeStatus(userAddress).catch(() => null),
+          getPaperPredictions(userAddress, 50).catch(() => null),
+          getTransactions(userAddress, 100).catch(() => null),
+        ]);
         if (disposed) return;
-        setHistoryError(
-          paperResult && transactionResult
-            ? null
-            : "Riwayat Supabase belum tersedia. Periksa koneksi backend dan migrasi database.",
-        );
+        setHistoryError(!(paperResult && txResult));
         if (statusResult) applyAutoStatus(statusResult.status);
         if (paperResult) {
           setPaperPredictions(paperResult.predictions);
-          if (
-            !statusResult?.status.last_recommendation &&
-            paperResult.predictions[0]
-          ) {
-            const latest = paperResult.predictions[0];
-            setAiAnalysisResult(
+          const latest = paperResult.predictions[0];
+          if (!statusResult?.status.last_recommendation && latest) {
+            setAnalysis(
               (current) =>
                 current ?? {
                   action: latest.action,
@@ -277,1078 +230,717 @@ export default function LivePancakeSwapCard({
             );
           }
         }
-        if (transactionResult) {
-          setTradeJournal(
-            transactionResult.transactions.filter(
-              (transaction) => transaction.category === "Live Trade",
-            ),
-          );
-        }
+        if (txResult) setTradeJournal(txResult.transactions.filter((t) => t.category === "Live Trade"));
       } catch (error) {
-        console.error("Failed to load AI Agent history:", error);
+        console.error("Failed to load agent history:", error);
       }
     };
 
-    void refreshAutoStatus();
-    const interval = window.setInterval(() => void refreshAutoStatus(), 10_000);
+    void refresh();
+    const interval = window.setInterval(() => void refresh(), 10_000);
     return () => {
       disposed = true;
       window.clearInterval(interval);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userAddress]);
 
-  const handleCopyWallet = () => {
-    if (balances?.wallet_address) {
-      navigator.clipboard.writeText(balances.wallet_address);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
+  /* ───────── actions ───────── */
+
+  const copyAgentAddress = () => {
+    if (!balances?.wallet_address) return;
+    void navigator.clipboard.writeText(balances.wallet_address);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
   };
 
-  // ─── REAL ON-CHAIN DEPOSIT (SIGNS WITH WALLET) ──────────────
   const handleConfirmDeposit = async () => {
-    if (!userAddress) {
-      setMessage({
-        type: "error",
-        text: "Silakan hubungkan dompet Web3 Anda terlebih dahulu.",
-      });
-      return;
-    }
-    if (!depositAmount || depositAmount <= 0) return;
+    const amount = Number(depositAmount);
+    if (!userAddress) return needWallet();
+    if (!amount || amount <= 0) return;
     if (!balances?.wallet_address) {
-      setMessage({
-        type: "error",
-        text: "Alamat agent wallet belum tersedia di backend.",
-      });
+      setNotice({ tone: "down", text: tr("The agent wallet address isn't configured on the backend.", "Alamat wallet agen belum di-set di backend.") });
       return;
     }
     if (!publicClient) {
-      setMessage({
-        type: "error",
-        text: "Koneksi ke blockchain BSC belum siap.",
-      });
+      setNotice({ tone: "down", text: tr("Not connected to BSC yet.", "Belum terhubung ke BSC.") });
       return;
     }
 
-    setIsSigningWallet(true);
-    setMessage(null);
-
+    setIsSigning(true);
+    setNotice(null);
     try {
-      let onChainTxHash: string;
+      const hash =
+        depositToken === "BNB"
+          ? await sendTransactionAsync({ to: balances.wallet_address as Address, value: parseEther(String(amount)) })
+          : await writeContractAsync({
+              address: USDT_TESTNET_ADDRESS,
+              abi: ERC20_TRANSFER_ABI,
+              functionName: "transfer",
+              args: [balances.wallet_address as Address, parseUnits(String(amount), 18)],
+            });
 
-      if (depositCurrency === "BNB") {
-        onChainTxHash = await sendTransactionAsync({
-          to: balances.wallet_address as Address,
-          value: parseEther(depositAmount.toString()),
-        });
-      } else {
-        onChainTxHash = await writeContractAsync({
-          address: USDT_TESTNET_ADDRESS,
-          abi: ERC20_TRANSFER_ABI,
-          functionName: "transfer",
-          args: [
-            balances.wallet_address as Address,
-            parseUnits(depositAmount.toString(), 18),
-          ],
-        });
-      }
-
-      setMessage({
-        type: "info",
-        text: `Transaksi dikirim ke BSC (${onChainTxHash.slice(0, 10)}...). Menunggu konfirmasi on-chain...`,
-        txHash: onChainTxHash,
-      });
-
-      await publicClient.waitForTransactionReceipt({
-        hash: onChainTxHash as Address,
-      });
+      setNotice({ tone: "info", text: tr("Sent. Waiting for the block confirmation…", "Terkirim. Menunggu konfirmasi blok…"), txHash: hash });
+      await publicClient.waitForTransactionReceipt({ hash: hash as Address });
 
       await createTransaction({
         user_address: userAddress,
-        amount: depositAmount,
+        amount,
         category: "Deposit",
-        note: `On-chain deposit ${depositAmount} ${depositCurrency === "BNB" ? "tBNB" : "tUSDT"} ke Nexa Agent`,
+        note: `On-chain deposit ${amount} ${tokenName(depositToken)} to Nexa agent`,
         is_income: true,
-        pair: depositCurrency === "BNB" ? "tBNB" : "tUSDT",
-        tx_hash: onChainTxHash,
+        pair: tokenName(depositToken),
+        tx_hash: hash,
       });
 
-      setMessage({
-        type: "success",
-        text: `Deposit ${depositAmount} ${depositCurrency === "BNB" ? "tBNB" : "tUSDT"} Berhasil & Terkonfirmasi On-Chain!`,
-        txHash: onChainTxHash,
+      setNotice({
+        tone: "up",
+        text: tr(`Deposited ${amount} ${tokenName(depositToken)}.`, `Setoran ${amount} ${tokenName(depositToken)} berhasil.`),
+        txHash: hash,
       });
-
-      setIsDepositModalOpen(false);
-      fetchBalancesAndSummary();
-    } catch (err: any) {
-      const errMsg =
-        err?.shortMessage || err?.message || "Deposit dibatalkan atau gagal";
-      setMessage({ type: "error", text: errMsg });
+      setDepositOpen(false);
+      void fetchBalancesAndSummary();
+    } catch (err: unknown) {
+      const e = err as { shortMessage?: string; message?: string };
+      setNotice({ tone: "down", text: e?.shortMessage || e?.message || tr("Deposit cancelled or failed.", "Setoran dibatalkan atau gagal.") });
     } finally {
-      setIsSigningWallet(false);
+      setIsSigning(false);
     }
   };
 
-  // ─── REAL ON-CHAIN WITHDRAWAL ──────────────────────────────────
   const handleConfirmWithdraw = async () => {
-    if (!userAddress) {
-      setMessage({
-        type: "error",
-        text: "Silakan hubungkan dompet Web3 Anda terlebih dahulu.",
-      });
-      return;
-    }
-    if (!withdrawAmount || withdrawAmount <= 0) return;
-
-    setIsSigningWallet(true);
-    setMessage(null);
-
+    const amount = Number(withdrawAmount);
+    if (!userAddress) return needWallet();
+    if (!amount || amount <= 0) return;
+    setIsSigning(true);
+    setNotice(null);
     try {
-      const res = await executeLiveWithdrawal({
-        user_address: userAddress,
-        amount: withdrawAmount,
-        token: withdrawCurrency,
-      });
-
-      setMessage({
-        type: "success",
-        text: `Penarikan ${withdrawAmount} ${withdrawCurrency === "BNB" ? "tBNB" : "tUSDT"} Berhasil! Token dikirim langsung dari Agent ke dompet Anda.`,
+      const res = await executeLiveWithdrawal({ user_address: userAddress, amount, token: withdrawToken });
+      setNotice({
+        tone: "up",
+        text: tr(
+          `Withdrew ${amount} ${tokenName(withdrawToken)} to your wallet.`,
+          `Penarikan ${amount} ${tokenName(withdrawToken)} ke wallet Anda berhasil.`,
+        ),
         txHash: res.withdrawal.txHash,
       });
-
-      setIsWithdrawModalOpen(false);
-      fetchBalancesAndSummary();
-    } catch (err: any) {
-      const errMsg = err?.message || "Penarikan gagal diproses";
-      setMessage({ type: "error", text: errMsg });
+      setWithdrawOpen(false);
+      void fetchBalancesAndSummary();
+    } catch (err: unknown) {
+      setNotice({ tone: "down", text: (err as Error)?.message || tr("Withdrawal failed.", "Penarikan gagal.") });
     } finally {
-      setIsSigningWallet(false);
+      setIsSigning(false);
     }
   };
 
-  // ─── REAL SWAP EXECUTION ON PANCAKESWAP ─────────────────────────
   const handleManualSwap = async (action: "BUY" | "SELL") => {
-    if (!userAddress) {
-      setMessage({
-        type: "error",
-        text: "Silakan hubungkan dompet Web3 Anda terlebih dahulu.",
-      });
-      return;
-    }
-    setIsSwapping(true);
-    setMessage(null);
+    if (!userAddress) return needWallet();
+    const amount = Number(amountUsdt);
+    if (!amount || amount <= 0) return;
+    setSwapping(action);
+    setNotice(null);
     try {
       const res = await executeLiveSwap({
         user_address: userAddress,
         action,
-        amount_usdt: amountUsdt,
+        amount_usdt: amount,
         is_source_amount: true,
         symbol: "BNBUSDT",
         reasoning: `Manual swap on PancakeSwap by ${userAddress.slice(0, 6)}...`,
       });
-
-      // Backend auto-stops AI agent and records paper prediction on success.
-      // Reflect the AI-stopped state in the frontend immediately.
-      if ((res as any).ai_stopped) {
+      const aiStopped = Boolean((res as { ai_stopped?: boolean }).ai_stopped);
+      if (aiStopped) {
         setIsAutoRunning(false);
         setIsAutoPaused(false);
-        setAnalysisCycle({ state: "idle" });
+        setCycle({ state: "idle" });
       }
-
-      setMessage({
-        type: "success",
-        text: `Swap on PancakeSwap Berhasil! Tx Hash terverifikasi di BscScan.${(res as any).ai_stopped ? " AI Agent otomatis dihentikan." : ""}`,
+      setNotice({
+        tone: "up",
+        text:
+          tr("Swap confirmed on PancakeSwap.", "Swap terkonfirmasi di PancakeSwap.") +
+          (aiStopped ? tr(" The agent was stopped so it won't trade against you.", " Agen dihentikan agar tidak trading berlawanan.") : ""),
         txHash: res.trade.txHash,
       });
-
-      // Refresh balances, paper predictions, and trade journal
-      fetchBalancesAndSummary();
+      void fetchBalancesAndSummary();
       getPaperPredictions(userAddress, 50)
-        .then((result) => setPaperPredictions(result.predictions))
+        .then((r) => setPaperPredictions(r.predictions))
         .catch(() => {});
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : "Swap failed";
-      setMessage({ type: "error", text: errMsg });
+      setNotice({ tone: "down", text: err instanceof Error ? err.message : tr("Swap failed.", "Swap gagal.") });
     } finally {
-      setIsSwapping(false);
+      setSwapping(null);
     }
   };
 
-  const handleAutoTradeClick = () => {
-    if (!userAddress) {
-      setMessage({
-        type: "error",
-        text: "Silakan hubungkan dompet Web3 Anda terlebih dahulu.",
-      });
-      return;
-    }
-    setIsAutoConfirmOpen(true);
-  };
-
-  const handleAutoTradeExecute = async () => {
-    setIsAutoConfirmOpen(false);
+  const handleStart = async () => {
+    setConfirmStart(false);
     setIsAutoExecuting(true);
-    setMessage(null);
-    setAiAnalysisResult(null);
+    setNotice(null);
+    setAnalysis(null);
     try {
-      const response = await executeLiveAutoTrade({
-        user_address: userAddress,
-        symbol: "BNBUSDT",
-      });
-      if (!response.status)
-        throw new Error("Backend tidak mengembalikan status AI Agent.");
+      const response = await executeLiveAutoTrade({ user_address: userAddress, symbol: "BNBUSDT" });
+      if (!response.status) throw new Error(tr("The backend didn't return an agent status.", "Backend tidak mengembalikan status agen."));
       applyAutoStatus(response.status);
-      setMessage({
-        type: "success",
-        text: "Analisis AI dimulai. Gemini hanya dipanggil untuk siklus ini; tekan Mulai lagi untuk analisis berikutnya.",
+      setNotice({
+        tone: "info",
+        text: tr(
+          "Analysis started. This runs a single cycle; press Run again for the next one.",
+          "Analisis dimulai. Ini menjalankan satu siklus; tekan Jalankan lagi untuk siklus berikutnya.",
+        ),
       });
     } catch (err) {
-      const errMsg =
-        err instanceof Error ? err.message : "Auto execution failed";
-      setMessage({ type: "error", text: errMsg });
+      setNotice({ tone: "down", text: err instanceof Error ? err.message : tr("Couldn't start the agent.", "Gagal memulai agen.") });
     } finally {
       setIsAutoExecuting(false);
     }
   };
 
-  const handleStopAutoTrade = async () => {
+  const handleStop = async () => {
     if (!userAddress) return;
     setIsAutoExecuting(true);
     try {
       await stopLiveAutoTrade(userAddress);
       setIsAutoRunning(false);
-      setMessage({
-        type: "info",
-        text: "AI Agent dihentikan. Tidak ada siklus trading baru yang akan dijalankan.",
-      });
+      setNotice({ tone: "neutral", text: tr("Agent stopped. No new cycles will run.", "Agen dihentikan. Tidak ada siklus baru.") });
     } catch (err) {
-      const errMsg =
-        err instanceof Error ? err.message : "Unable to stop AI Agent";
-      setMessage({ type: "error", text: errMsg });
+      setNotice({ tone: "down", text: err instanceof Error ? err.message : tr("Couldn't stop the agent.", "Gagal menghentikan agen.") });
     } finally {
       setIsAutoExecuting(false);
     }
   };
 
-  const userActiveCapital = summary?.active_balance ?? 0;
-  const userTotalDeposit = summary?.total_deposit ?? 0;
-  const userTotalWithdraw = summary?.total_withdrawal ?? 0;
+  /* ───────── derived ───────── */
 
-  const agentExplorerBase = balances?.network.includes("Testnet")
-    ? "https://testnet.bscscan.com"
-    : "https://bscscan.com";
-  const agentWalletExplorerUrl = balances?.wallet_address
-    ? `${agentExplorerBase}/address/${balances.wallet_address}`
-    : "";
-  const latestPaperPrediction = paperPredictions[0];
-  const analysisToDisplay =
-    aiAnalysisResult ??
-    (latestPaperPrediction
+  const explorerBase = balances?.network.includes("Testnet") ? "https://testnet.bscscan.com" : "https://bscscan.com";
+  const configured = Boolean(balances?.configured);
+
+  const latestPaper = paperPredictions[0];
+  const shown =
+    analysis ??
+    (latestPaper
       ? {
-          action: latestPaperPrediction.action,
-          confidence: latestPaperPrediction.confidence,
-          summary: latestPaperPrediction.summary,
-          reasoning: latestPaperPrediction.reasoning,
+          action: latestPaper.action,
+          confidence: latestPaper.confidence,
+          summary: latestPaper.summary,
+          reasoning: latestPaper.reasoning,
           executed: null,
           source: "paper" as const,
-          timestamp: latestPaperPrediction.predicted_at,
+          timestamp: latestPaper.predicted_at,
         }
       : null);
-  const analysisActionColor =
-    analysisToDisplay?.action === "BUY"
-      ? "text-emerald-400"
-      : analysisToDisplay?.action === "SELL"
-        ? "text-rose-400"
-        : analysisToDisplay?.action === "HOLD"
-          ? "text-amber-400"
-          : "text-slate-400";
-  const analysisBadgeColor =
-    analysisCycle.state === "analyzing"
-      ? "bg-sky-500/10 text-sky-300 border-sky-500/30"
-      : analysisCycle.state === "error"
-        ? "bg-rose-500/10 text-rose-400 border-rose-500/30"
-        : analysisToDisplay?.executed === true ||
-            analysisToDisplay?.action === "BUY"
-          ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
-          : analysisToDisplay?.action === "SELL"
-            ? "bg-rose-500/10 text-rose-400 border-rose-500/30"
-            : "bg-amber-500/10 text-amber-400 border-amber-500/30";
-  const paperRows: AgentActivityRow[] = paperPredictions.map((prediction) => ({
-    id: prediction.id,
-    action: prediction.action,
-    confidence:
-      prediction.model_version === "manual" ? null : prediction.confidence,
-    summary: prediction.summary,
-    reasoning: prediction.reasoning,
-    timestamp: prediction.predicted_at,
-    status: !prediction.settled_at
-      ? "menunggu hasil 1 menit"
-      : prediction.model_version === "manual"
-        ? prediction.direction_correct
-          ? "manual swap (tepat)"
-          : "manual swap (meleset)"
-        : prediction.direction_correct
-          ? "arah tepat"
-          : "arah meleset",
+
+  const status: { tone: Tone; label: string; live: boolean } = isAutoPaused
+    ? { tone: "warn", label: tr("Paused", "Dijeda"), live: false }
+    : cycle.state === "analyzing"
+      ? { tone: "info", label: tr("Analysing", "Menganalisis"), live: true }
+      : cycle.state === "error"
+        ? { tone: "down", label: tr("Last cycle failed", "Siklus terakhir gagal"), live: false }
+        : isAutoRunning
+          ? { tone: "up", label: tr("Running", "Berjalan"), live: true }
+          : { tone: "neutral", label: tr("Idle", "Diam"), live: false };
+
+  const outcome =
+    shown?.source === "paper"
+      ? tr("Stored prediction", "Prediksi tersimpan")
+      : shown?.executed === true
+        ? tr("Executed on-chain", "Dieksekusi on-chain")
+        : shown?.action === "HOLD"
+          ? tr("Held — signal too weak", "Tahan — sinyal terlalu lemah")
+          : shown?.action
+            ? tr("Not executed", "Tidak dieksekusi")
+            : null;
+
+  const kindLabel: Record<ActivityRow["kind"], { text: string; tone: Tone }> = {
+    pending: { text: tr("awaiting result", "menunggu hasil"), tone: "warn" },
+    right: { text: tr("direction right", "arah tepat"), tone: "up" },
+    wrong: { text: tr("direction wrong", "arah meleset"), tone: "down" },
+    "manual-right": { text: tr("manual · right", "manual · tepat"), tone: "up" },
+    "manual-wrong": { text: tr("manual · wrong", "manual · meleset"), tone: "down" },
+    executed: { text: tr("executed", "dieksekusi"), tone: "up" },
+    skipped: { text: tr("no swap", "tanpa swap"), tone: "neutral" },
+    swap: { text: tr("swap confirmed", "swap terkonfirmasi"), tone: "neutral" },
+  };
+
+  const paperRows: ActivityRow[] = paperPredictions.map((p) => {
+    const manual = p.model_version === "manual";
+    return {
+      id: p.id,
+      action: p.action,
+      confidence: manual ? null : p.confidence,
+      summary: p.summary,
+      timestamp: p.predicted_at,
+      kind: !p.settled_at
+        ? "pending"
+        : manual
+          ? p.direction_correct
+            ? "manual-right"
+            : "manual-wrong"
+          : p.direction_correct
+            ? "right"
+            : "wrong",
+    };
+  });
+  const autoRows: ActivityRow[] = autoDecisions.map((d) => ({
+    id: `${d.timestamp}-${d.action}`,
+    action: d.action,
+    confidence: d.confidence,
+    summary: d.summary,
+    timestamp: d.timestamp,
+    kind: d.executed ? "executed" : "skipped",
+    txHash: d.trade?.txHash,
+    explorerUrl: d.trade?.explorerUrl,
   }));
 
-  const autoDecisionRows: AgentActivityRow[] = autoDecisionLogs.map(
-    (decision) => ({
-      id: `${decision.timestamp}-${decision.action}`,
-      action: decision.action,
-      confidence: decision.confidence,
-      summary: decision.summary,
-      reasoning: decision.reasoning,
-      timestamp: decision.timestamp,
-      status: decision.executed ? "on-chain executed" : "no swap",
-      txHash: decision.trade?.txHash,
-      explorerUrl: decision.trade?.explorerUrl,
-    }),
-  );
-
-  const seenKeys = new Set<string>();
-  const combinedDecisions: AgentActivityRow[] = [];
-  for (const row of [...paperRows, ...autoDecisionRows]) {
+  const seen = new Set<string>();
+  const decisions: ActivityRow[] = [];
+  for (const row of [...paperRows, ...autoRows]) {
     const key = `${row.timestamp.slice(0, 19)}-${row.action}`;
-    if (!seenKeys.has(key)) {
-      seenKeys.add(key);
-      combinedDecisions.push(row);
+    if (!seen.has(key)) {
+      seen.add(key);
+      decisions.push(row);
     }
   }
-
-  const decisionTradeHashes = new Set(
-    combinedDecisions
-      .map((row) => row.txHash)
-      .filter((hash): hash is string => Boolean(hash)),
-  );
-  const liveTradeRows: AgentActivityRow[] = tradeJournal
-    .map((transaction) => {
-      const note = String(transaction.note || "")
-        .replace(/^\[PancakeSwap On-Chain\]\s*/, "")
-        .replace(/\s*\.\s*Reasoning:[\s\S]*$/, "")
-        .replace(/\bBNBUSDT\b/g, "BNB/USDT")
-        .replace(/\s*[·]\s*(?=\d)/, " — Ditukar ");
-      const action = /^(BUY|SELL|HOLD)\b/.exec(note)?.[1] as
-        | "BUY"
-        | "SELL"
-        | "HOLD"
-        | undefined;
-      const hash = transaction.tx_hash || "";
-      const isTestnet = transaction.pair?.startsWith("t") ?? false;
-      const explorerBase = isTestnet
-        ? "https://testnet.bscscan.com"
-        : "https://bscscan.com";
+  const decisionHashes = new Set(decisions.map((r) => r.txHash).filter(Boolean));
+  const swapRows: ActivityRow[] = tradeJournal
+    .map((t): ActivityRow => {
+      const note = cleanLedgerNote(t.note);
+      const action = /^(BUY|SELL|HOLD)\b/.exec(note)?.[1] as Action | undefined;
+      const hash = t.tx_hash || "";
+      const base = t.pair?.startsWith("t") ? "https://testnet.bscscan.com" : "https://bscscan.com";
       return {
-        id: `trade-${transaction.id}`,
+        id: `trade-${t.id}`,
         action: action ?? "HOLD",
         confidence: null,
         summary: action ? note.slice(action.length).trimStart() : note,
-        timestamp: transaction.created_at,
-        status: "swap on-chain confirmed",
-        txHash: /^0x[a-fA-F0-9]{64}$/.test(hash) ? hash : undefined,
-        explorerUrl: /^0x[a-fA-F0-9]{64}$/.test(hash)
-          ? `${explorerBase}/tx/${hash}`
-          : undefined,
+        timestamp: t.created_at,
+        kind: "swap",
+        txHash: isTxHash(hash) ? hash : undefined,
+        explorerUrl: isTxHash(hash) ? `${base}/tx/${hash}` : undefined,
       };
     })
-    .filter((row) => !row.txHash || !decisionTradeHashes.has(row.txHash));
-  const activityLogRows = [...combinedDecisions, ...liveTradeRows]
-    .sort(
-      (left, right) => Date.parse(right.timestamp) - Date.parse(left.timestamp),
-    )
+    .filter((r) => !r.txHash || !decisionHashes.has(r.txHash));
+  const activity = [...decisions, ...swapRows]
+    .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
     .slice(0, 50);
+
+  const tokenOptions = [
+    { value: "BNB" as Token, label: "tBNB" },
+    { value: "USDT" as Token, label: "tUSDT" },
+  ];
+
+  /* ───────── render ───────── */
+
   return (
-    <div className="bg-[#12161f]/90 border border-amber-500/30 rounded-2xl p-6 shadow-xl relative overflow-hidden">
-      {/* Background glow badge */}
-      <div className="absolute -top-12 -right-12 w-48 h-48 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
-
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-amber-500/20 text-amber-400 rounded-xl border border-amber-500/30">
-            <Zap className="w-6 h-6" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="text-lg font-bold text-white tracking-wide">
-                Nexa Autonomous BNB Agent
-              </h3>
-              <span className="px-2 py-0.5 text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-full">
-                Real On-Chain
-              </span>
-            </div>
-            <p className="text-xs text-slate-400">
-              Agent mengeksekusi order riil di PancakeSwap menggunakan modal
-              yang Anda depositkan via tanda tangan wallet.
-            </p>
-          </div>
-        </div>
-
-        <button
-          onClick={fetchBalancesAndSummary}
-          disabled={isLoading}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-slate-300 hover:text-white bg-white/5 hover:bg-white/10 rounded-lg border border-white/10 transition-colors"
-        >
-          <RefreshCw
-            className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`}
-          />
-          Refresh
-        </button>
-      </div>
-
-      {/* ─── REAL USER CAPITAL DEPOSIT / WITHDRAWAL BAR ──────────────── */}
-      <div className="p-4 rounded-xl bg-gradient-to-r from-emerald-500/10 via-[#0b0e14] to-cyan-500/10 border border-emerald-500/30 mb-5">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="text-[11px] font-mono uppercase text-emerald-400 font-bold flex items-center gap-1.5 mb-2">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              Modal Pribadi Dompet Anda di Agent
-            </div>
-            <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-6 mt-1">
-              <div className="flex items-baseline gap-2">
-                <span className="text-xl sm:text-2xl font-extrabold text-amber-400">
-                  {balances?.bnb_balance.toFixed(4) ?? "0.0000"}{" "}
-                  <span className="text-xs text-slate-400 font-normal">
-                    tBNB
-                  </span>
-                </span>
-              </div>
-              <div className="hidden sm:block w-px h-8 bg-white/10"></div>
-              <div className="flex items-baseline gap-2">
-                <span className="text-xl sm:text-2xl font-extrabold text-emerald-400">
-                  ${balances?.usdt_balance.toFixed(4) ?? "0.0000"}{" "}
-                  <span className="text-xs text-slate-400 font-normal">
-                    tUSDT
-                  </span>
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setIsDepositModalOpen(true)}
-              className="px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-emerald-500/20 flex items-center gap-1.5"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Deposit Modal
-            </button>
-            <button
-              onClick={() => setIsWithdrawModalOpen(true)}
-              className="px-4 py-2 bg-white/10 hover:bg-white/15 text-slate-200 border border-white/10 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5"
-            >
-              <Minus className="w-3.5 h-3.5" />
-              Tarik (Withdraw)
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Agent On-Chain Wallet Status */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-5">
-        <div className="bg-[#0b0e14] p-3.5 rounded-xl border border-white/5">
-          <div className="text-[11px] text-slate-400 mb-1 flex items-center justify-between">
-            <span className="flex items-center gap-1.5">
-              <Wallet className="w-3.5 h-3.5 text-slate-400" />
-              Official Agent Signer Wallet
-            </span>
-            {balances?.wallet_address && (
-              <button
-                onClick={handleCopyWallet}
-                className="text-slate-400 hover:text-white flex items-center gap-1"
-                title="Copy Address"
-              >
-                {copied ? (
-                  <Check className="w-3 h-3 text-emerald-400" />
-                ) : (
-                  <Copy className="w-3 h-3" />
-                )}
+    <div className="space-y-6">
+      {notice && (
+        <Callout
+          tone={notice.tone}
+          action={
+            <div className="flex items-center gap-1">
+              {notice.txHash && (
+                <a
+                  href={`https://testnet.bscscan.com/tx/${notice.txHash}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn-ghost btn-sm"
+                >
+                  BscScan <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+              <button type="button" className="btn-ghost btn-sm" onClick={() => setNotice(null)}>
+                {tr("Dismiss", "Tutup")}
               </button>
-            )}
-          </div>
-          <div className="font-mono text-xs text-amber-400 truncate">
-            {balances?.wallet_address ? (
+            </div>
+          }
+        >
+          {notice.text}
+        </Callout>
+      )}
+
+      {balances && !configured && (
+        <Callout tone="warn">
+          {tr(
+            "The agent signer isn't configured on the backend, so trading is disabled. Set the agent private key in backend/.env.",
+            "Signer agen belum dikonfigurasi di backend, jadi trading dinonaktifkan. Isi private key agen di backend/.env.",
+          )}
+        </Callout>
+      )}
+
+      {/* Balances */}
+      <div className="panel grid divide-y divide-line sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x [&>*]:px-4 [&>*]:py-4">
+        <Stat label={tr("Agent tBNB", "tBNB agen")} value={balances ? fmtNum(balances.bnb_balance, 4) : "—"} unit="tBNB" hint={tr("capital + gas", "modal + gas")} />
+        <Stat label={tr("Agent tUSDT", "tUSDT agen")} value={balances ? fmtNum(balances.usdt_balance, 4) : "—"} unit="tUSDT" hint={tr("open position", "posisi terbuka")} />
+        <div className="min-w-0">
+          <div className="label">{tr("Agent signer", "Signer agen")}</div>
+          {balances?.wallet_address ? (
+            <div className="mt-1.5 flex items-center gap-1">
               <a
-                href={agentWalletExplorerUrl}
+                href={`${explorerBase}/address/${balances.wallet_address}`}
                 target="_blank"
                 rel="noreferrer"
-                className="hover:underline flex items-center gap-1"
+                className="truncate font-mono text-sm text-ink hover:underline"
+                title={balances.wallet_address}
               >
-                {balances.wallet_address.slice(0, 8)}...
-                {balances.wallet_address.slice(-6)}
-                <ExternalLink className="w-3 h-3 inline" />
+                {shortHash(balances.wallet_address, 8, 6)}
               </a>
-            ) : (
-              <span className="text-rose-400">
-                Belum di-set di backend/.env
-              </span>
-            )}
-          </div>
-        </div>
-
-        <div className="bg-[#0b0e14] p-3.5 rounded-xl border border-white/5">
-          <div className="text-[11px] text-slate-400 mb-1 flex items-center gap-1.5">
-            <Coins className="w-3.5 h-3.5 text-amber-400" />
-            Modal & Gas Reserve (tBNB)
-          </div>
-          <div className="text-base font-bold text-white">
-            {balances?.bnb_balance.toFixed(4) ?? "0.0000"}{" "}
-            <span className="text-xs text-slate-400 font-normal">tBNB</span>
-          </div>
-        </div>
-
-        <div className="bg-[#0b0e14] p-3.5 rounded-xl border border-white/5">
-          <div className="text-[11px] text-slate-400 mb-1 flex items-center gap-1.5">
-            <Coins className="w-3.5 h-3.5 text-emerald-400" />
-            Posisi Trading Agent (tUSDT)
-          </div>
-          <div className="text-base font-bold text-emerald-400">
-            ${balances?.usdt_balance.toFixed(4) ?? "0.0000"}{" "}
-            <span className="text-xs text-slate-400 font-normal">
-              tUSDT On-Chain
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* Action Controls */}
-      <div className="flex flex-col sm:flex-row items-end gap-3 mb-4">
-        <div className="w-full sm:w-44">
-          <label className="text-[11px] font-semibold text-slate-400 block mb-1.5">
-            Nominal Trade
-          </label>
-          <div className="relative">
-            <input
-              type="number"
-              min="0"
-              step="any"
-              value={amountUsdt}
-              onChange={(e) => setAmountUsdt(Number(e.target.value))}
-              className="w-full bg-[#0b0e14] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-amber-500/50 font-mono"
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto mt-2 sm:mt-0 flex-1">
-          <button
-            onClick={() => handleManualSwap("BUY")}
-            disabled={isSwapping || !balances?.configured}
-            className="flex-1 px-4 py-2.5 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5"
-          >
-            <Coins className="w-3.5 h-3.5" />
-            {isSwapping ? "Swapping..." : "BUY tUSDT"}
-          </button>
-
-          <button
-            onClick={() => handleManualSwap("SELL")}
-            disabled={isSwapping || !balances?.configured}
-            className="flex-1 px-4 py-2.5 bg-rose-500 hover:bg-rose-600 disabled:opacity-50 text-white rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5"
-          >
-            <Coins className="w-3.5 h-3.5" />
-            {isSwapping ? "Swapping..." : "SELL tUSDT"}
-          </button>
-
-          <button
-            onClick={isAutoRunning ? handleStopAutoTrade : handleAutoTradeClick}
-            disabled={isAutoExecuting || !balances?.configured}
-            className="flex-1 px-4 py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 disabled:opacity-50 text-white rounded-xl text-xs font-semibold transition-all shadow-lg shadow-amber-500/20 flex items-center justify-center gap-1.5"
-          >
-            <Play className="w-3.5 h-3.5 fill-current shrink-0" />
-            {isAutoExecuting
-              ? "Menyiapkan AI..."
-              : isAutoRunning
-                ? "Stop AI Agent"
-                : isAutoPaused
-                  ? "Coba Lagi"
-                  : "Mulai AI"}
-          </button>
-        </div>
-      </div>
-
-      {/* Message Banner with BscScan Link */}
-      {message && (
-        <div
-          className={`p-3 rounded-xl mb-4 text-xs flex flex-wrap items-center justify-between gap-2 border ${
-            message.type === "success"
-              ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
-              : message.type === "error"
-                ? "bg-rose-500/10 border-rose-500/30 text-rose-300"
-                : "bg-blue-500/10 border-blue-500/30 text-blue-300"
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {message.type === "success" ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-            ) : (
-              <AlertCircle className="w-4 h-4 shrink-0" />
-            )}
-            <span>{message.text}</span>
-          </div>
-          {message.txHash && (
-            <a
-              href={`https://testnet.bscscan.com/tx/${message.txHash}`}
-              target="_blank"
-              rel="noreferrer"
-              className="text-amber-400 hover:underline flex items-center gap-1 font-mono font-bold"
-            >
-              Lihat di BscScan <ExternalLink className="w-3 h-3" />
-            </a>
-          )}
-        </div>
-      )}
-
-      {/* AI Analysis Result Card */}
-      <div
-        className={`mb-5 p-5 rounded-2xl border ${analysisToDisplay?.executed === true ? "bg-emerald-500/10 border-emerald-500/30" : "bg-[#0b0e14] border-white/10"} relative overflow-hidden shadow-lg`}
-      >
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-2 mb-4">
-          <div className="flex items-center gap-2">
-            <Bot
-              className={`w-5 h-5 shrink-0 ${analysisToDisplay?.executed === true ? "text-emerald-400" : "text-amber-400"}`}
-            />
-            <h4
-              className={`text-sm font-bold ${analysisToDisplay?.executed === true ? "text-emerald-400" : "text-white"}`}
-            >
-              Laporan Analisis AI Agent
-            </h4>
-          </div>
-          <span
-            className={`sm:ml-auto w-fit text-[10px] font-mono px-2.5 py-1 rounded-full border font-semibold ${analysisBadgeColor}`}
-          >
-            {isAutoPaused
-              ? "AI AGENT DIJEDA"
-              : analysisCycle.state === "analyzing"
-                ? "SEDANG MENGANALISIS"
-                : analysisCycle.state === "error"
-                  ? "ANALISIS GAGAL"
-                  : analysisToDisplay?.source === "paper"
-                    ? "PREDIKSI TERSIMPAN"
-                    : analysisToDisplay?.executed === true
-                      ? "EKSEKUSI BERHASIL"
-                      : analysisToDisplay?.action === "HOLD"
-                        ? "HOLD — MENUNGGU SINYAL"
-                        : analysisToDisplay?.action
-                          ? "TIDAK DIEKSEKUSI"
-                          : "MENUNGGU ANALISIS"}
-          </span>
-        </div>
-        <p
-          className={`text-[10px] -mt-2 mb-4 ${analysisCycle.state === "error" ? "text-rose-400" : "text-slate-500"}`}
-        >
-          {analysisCycle.state === "analyzing"
-            ? `Mengambil data market dan menunggu Gemini${analysisCycle.startedAt ? ` · mulai ${new Date(analysisCycle.startedAt).toLocaleTimeString()}` : ""}`
-            : analysisCycle.state === "error"
-              ? `Siklus terakhir gagal: ${analysisCycle.error}`
-              : analysisToDisplay?.timestamp
-                ? `Analisis terakhir · ${new Date(analysisToDisplay.timestamp).toLocaleString()}`
-                : isConnected
-                  ? "Belum ada analisis tersimpan untuk wallet ini."
-                  : "Hubungkan wallet untuk melihat histori analisis."}
-        </p>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
-          <div className="bg-[#12161f]/80 p-3 rounded-xl border border-white/5 shadow-inner">
-            <div className="text-[10px] text-slate-400 uppercase tracking-wider mb-1">
-              Keputusan (BUY = USDT)
+              <button type="button" onClick={copyAgentAddress} className="icon-btn h-7 w-7" aria-label={tr("Copy address", "Salin alamat")}>
+                {copied ? <Check className="h-3.5 w-3.5 text-up" /> : <Copy className="h-3.5 w-3.5" />}
+              </button>
             </div>
-            <div className={`font-black text-lg ${analysisActionColor}`}>
-              {analysisToDisplay?.action ?? "—"}
-            </div>
-          </div>
-          <div className="bg-[#12161f]/80 p-3 rounded-xl border border-white/5 shadow-inner">
-            <div className="text-[10px] text-slate-400 uppercase tracking-wider mb-1">
-              Keyakinan
-            </div>
-            <div className="font-bold text-lg text-white">
-              {analysisToDisplay
-                ? `${analysisToDisplay.confidence.toFixed(1)}%`
-                : "—"}
-            </div>
-          </div>
-          <div className="bg-[#12161f]/80 p-3 rounded-xl border border-white/5 shadow-inner">
-            <div className="text-[10px] text-slate-400 uppercase tracking-wider mb-1">
-              Target Market
-            </div>
-            <div className="font-bold text-lg text-white">tBNB/tUSDT</div>
-          </div>
-          <div className="bg-[#12161f]/80 p-3 rounded-xl border border-white/5 shadow-inner">
-            <div className="text-[10px] text-slate-400 uppercase tracking-wider mb-1">
-              Syarat Trade
-            </div>
-            <div className="font-bold text-lg text-white">
-              Sinyal ≥ 15% · Jeda 5 menit
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-[#12161f] p-4 rounded-xl border border-white/5">
-          <div className="text-[11px] font-mono font-bold text-slate-400 mb-2 flex items-center gap-1.5 uppercase">
-            <Cpu className="w-3.5 h-3.5" /> Log Pemikiran (Reasoning)
-          </div>
-          <p className="text-[13px] text-slate-300 leading-relaxed">
-            {analysisToDisplay?.reasoning ??
-              (analysisCycle.state === "error"
-                ? analysisCycle.error
-                : analysisCycle.state === "analyzing"
-                  ? "Analisis pertama sedang berjalan. Laporan akan muncul setelah semua data dan guardrail selesai diperiksa."
-                  : isConnected
-                    ? "Laporan akan muncul setelah AI Agent menghasilkan analisis pertamanya."
-                    : "Hubungkan wallet untuk memuat laporan analisis.")}
-          </p>
-        </div>
-      </div>
-
-      <div className="mb-5 p-4 rounded-xl bg-[#0b0e14] border border-white/10">
-        <h4 className="text-xs font-semibold text-slate-300 mb-3">
-          Log Keputusan AI Agent
-        </h4>
-        {historyError && (
-          <p className="text-[11px] text-amber-400 mb-3">{historyError}</p>
-        )}
-        <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
-          {activityLogRows.length === 0 ? (
-            <p className="py-4 text-center text-xs text-slate-500">
-              Belum ada log. Keputusan pertama akan tersimpan di sini dan tetap
-              terlihat setelah agent dihentikan.
-            </p>
           ) : (
-            activityLogRows.map((decision) => (
-              <div
-                key={decision.id}
-                className="flex items-start justify-between gap-3 text-xs border-b border-white/5 pb-2 last:border-0 last:pb-0"
-              >
-                <div>
-                  <span
-                    className={`font-bold ${decision.action === "BUY" ? "text-emerald-400" : decision.action === "SELL" ? "text-rose-400" : "text-amber-400"}`}
-                  >
-                    {decision.action}
-                  </span>
-                  <span className="text-slate-500">
-                    {decision.confidence !== null
-                      ? ` · ${decision.confidence.toFixed(1)}% · ${decision.status}`
-                      : ` · ${decision.status}`}
-                  </span>
-                  <p className="text-slate-400 mt-1 line-clamp-2">
-                    {decision.summary}
-                  </p>
-                </div>
-                <div className="flex flex-col items-end gap-1 shrink-0">
-                  <span className="text-slate-500 whitespace-nowrap text-[10px] sm:text-xs">
-                    {new Date(decision.timestamp).toLocaleString(
-                      undefined,
-                      {
-                        month: "short",
-                        day: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      }
-                    )}
-                  </span>
-                  {decision.explorerUrl && (
-                    <a
-                      href={decision.explorerUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      title={decision.txHash}
-                      className="font-mono text-[10px] sm:text-xs text-amber-400 hover:text-amber-300"
-                    >
-                      {`${decision.txHash?.slice(0, 6)}...${decision.txHash?.slice(-4)}`}
-                      <ExternalLink className="inline w-3 h-3 ml-1" />
-                    </a>
-                  )}
-                </div>
-              </div>
-            ))
+            <div className="mt-1.5 text-sm text-ink-3">{balances ? tr("Not configured", "Belum dikonfigurasi") : "—"}</div>
           )}
+          <div className="mt-1 text-xs text-ink-3">{balances?.network ?? "BSC"}</div>
         </div>
-      </div>
-      {/* ─── MODAL: REAL ON-CHAIN DEPOSIT (SIGNS WITH WALLET) ────────── */}
-      {isDepositModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in">
-          <div className="bg-[#12161f] border border-emerald-500/30 rounded-2xl p-6 max-w-sm w-full space-y-4 shadow-2xl relative">
-            <button
-              onClick={() => setIsDepositModalOpen(false)}
-              disabled={isSigningWallet}
-              className="absolute top-4 right-4 text-slate-400 hover:text-white"
-            >
-              <X className="w-5 h-5" />
+        <div className="flex flex-col justify-between gap-3">
+          <Stat
+            label={tr("Your net deposits", "Setoran bersih Anda")}
+            value={summary ? fmtUsd((summary.total_deposit ?? 0) - (summary.total_withdrawal ?? 0)) : "—"}
+          />
+          <div className="flex gap-2">
+            <button type="button" className="btn-secondary btn-sm flex-1" onClick={() => (userAddress ? setDepositOpen(true) : needWallet())}>
+              <ArrowDownToLine className="h-3.5 w-3.5" />
+              {tr("Deposit", "Setor")}
             </button>
-
-            <div className="flex items-center gap-2.5 text-emerald-400">
-              <ArrowDownLeft className="w-6 h-6" />
-              <h3 className="text-base font-bold text-white">
-                Deposit Modal On-Chain
-              </h3>
-            </div>
-
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Kirim modal dari dompet Anda ke Agent. Transaksi memerlukan
-              konfirmasi tanda tangan wallet.
-            </p>
-
-            {/* Currency Choice */}
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setDepositCurrency("BNB");
-                  setDepositAmount(TRADING_UI_CONFIG.DEPOSIT.DEFAULT_BNB);
-                }}
-                className={`py-2 rounded-xl text-xs font-mono font-bold transition-all border ${
-                  depositCurrency === "BNB"
-                    ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
-                    : "bg-black/30 text-slate-400 border-white/5 hover:text-white"
-                }`}
-              >
-                Koin tBNB
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDepositCurrency("USDT");
-                  setDepositAmount(TRADING_UI_CONFIG.DEPOSIT.DEFAULT_USDT);
-                }}
-                className={`py-2 rounded-xl text-xs font-mono font-bold transition-all border ${
-                  depositCurrency === "USDT"
-                    ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
-                    : "bg-black/30 text-slate-400 border-white/5 hover:text-white"
-                }`}
-              >
-                Token tUSDT
-              </button>
-            </div>
-
-            <div>
-              <label className="text-xs font-mono text-slate-300 block mb-1.5">
-                Nominal Deposit ({depositCurrency === "BNB" ? "tBNB" : "tUSDT"})
-              </label>
-              <input
-                type="number"
-                step="any"
-                min={TRADING_UI_CONFIG.DEPOSIT.MIN_AMOUNT}
-                value={depositAmount}
-                onChange={(e) => setDepositAmount(Number(e.target.value))}
-                className="w-full bg-[#0b0e14] border border-white/10 rounded-xl px-3.5 py-2.5 text-white font-mono focus:outline-none focus:border-emerald-500/50"
-              />
-            </div>
-
-            <div className="flex gap-2 pt-2">
-              <button
-                onClick={() => setIsDepositModalOpen(false)}
-                disabled={isSigningWallet}
-                className="flex-1 py-2.5 text-xs text-slate-400 hover:text-white bg-white/5 rounded-xl transition-colors"
-              >
-                Batal
-              </button>
-              <button
-                onClick={handleConfirmDeposit}
-                disabled={isSigningWallet}
-                className="flex-1 py-2.5 text-xs font-bold text-white bg-emerald-500 hover:bg-emerald-600 rounded-xl transition-all shadow-md shadow-emerald-500/20 disabled:opacity-50 flex items-center justify-center gap-1.5"
-              >
-                {isSigningWallet ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    Menunggu konfirmasi dompet...
-                  </>
-                ) : (
-                  "Konfirmasi & Sign"
-                )}
-              </button>
-            </div>
+            <button type="button" className="btn-secondary btn-sm flex-1" onClick={() => (userAddress ? setWithdrawOpen(true) : needWallet())}>
+              <ArrowUpFromLine className="h-3.5 w-3.5" />
+              {tr("Withdraw", "Tarik")}
+            </button>
           </div>
         </div>
-      )}
+      </div>
 
-      {/* ─── MODAL: REAL ON-CHAIN WITHDRAWAL ─────────────────────────── */}
-      {isWithdrawModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in">
-          <div className="bg-[#12161f] border border-amber-500/30 rounded-2xl p-6 max-w-sm w-full space-y-4 shadow-2xl relative">
-            <button
-              onClick={() => setIsWithdrawModalOpen(false)}
-              disabled={isSigningWallet}
-              className="absolute top-4 right-4 text-slate-400 hover:text-white"
-            >
-              <X className="w-5 h-5" />
+      <div className="grid gap-6 lg:grid-cols-[1.6fr_1fr]">
+        {/* Agent */}
+        <Panel
+          title={tr("Agent", "Agen")}
+          meta={<StatusDot tone={status.tone} live={status.live}>{status.label}</StatusDot>}
+          actions={
+            <button type="button" onClick={() => void fetchBalancesAndSummary()} disabled={isLoading} className="icon-btn" aria-label={tr("Refresh balances", "Muat ulang saldo")}>
+              <RefreshCw className={cn("h-3.5 w-3.5", isLoading && "animate-spin")} />
             </button>
-
-            <div className="flex items-center gap-2.5 text-amber-400">
-              <ArrowUpRight className="w-6 h-6" />
-              <h3 className="text-base font-bold text-white">
-                Tarik Modal On-Chain
-              </h3>
-            </div>
-
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Agent akan mengirimkan token pilihan Anda langsung dari brankas
-              on-chain ke alamat dompet Anda:{" "}
-              {userAddress ? (
-                <code className="text-amber-300 font-mono text-[10px]">
-                  {userAddress.slice(0, 8)}...{userAddress.slice(-6)}
-                </code>
-              ) : (
-                <span className="text-rose-400 text-[10px]">
-                  Hubungkan dompet terlebih dahulu
-                </span>
+          }
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="max-w-md text-sm text-ink-2">
+              {tr(
+                `Trades only when the signal clears ${GUARD.ALPHA_ENTRY_THRESHOLD * 100} points, at most once every ${GUARD.COOLDOWN_MINUTES} minutes.`,
+                `Hanya trading jika sinyal melewati ${GUARD.ALPHA_ENTRY_THRESHOLD * 100} poin, maksimal sekali tiap ${GUARD.COOLDOWN_MINUTES} menit.`,
               )}
             </p>
-
-            <div className="grid grid-cols-2 gap-2">
+            {isAutoRunning ? (
+              <button type="button" onClick={() => void handleStop()} disabled={isAutoExecuting} className="btn-secondary">
+                {isAutoExecuting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Square className="h-3 w-3 fill-current" />}
+                {tr("Stop agent", "Hentikan agen")}
+              </button>
+            ) : (
               <button
                 type="button"
-                onClick={() => {
-                  setWithdrawCurrency("BNB");
-                  setWithdrawAmount(TRADING_UI_CONFIG.WITHDRAW.DEFAULT_BNB);
-                }}
-                className={`py-2 rounded-xl text-xs font-mono font-bold transition-all border ${
-                  withdrawCurrency === "BNB"
-                    ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
-                    : "bg-black/30 text-slate-400 border-white/5 hover:text-white"
-                }`}
+                onClick={() => (userAddress ? setConfirmStart(true) : needWallet())}
+                disabled={isAutoExecuting || !configured}
+                className="btn-primary"
               >
-                Koin tBNB
+                {isAutoExecuting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-3.5 w-3.5 fill-current" />}
+                {isAutoExecuting
+                  ? tr("Starting…", "Memulai…")
+                  : isAutoPaused
+                    ? tr("Retry analysis", "Coba analisis lagi")
+                    : tr("Run analysis", "Jalankan analisis")}
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setWithdrawCurrency("USDT");
-                  setWithdrawAmount(TRADING_UI_CONFIG.WITHDRAW.DEFAULT_USDT);
-                }}
-                className={`py-2 rounded-xl text-xs font-mono font-bold transition-all border ${
-                  withdrawCurrency === "USDT"
-                    ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
-                    : "bg-black/30 text-slate-400 border-white/5 hover:text-white"
-                }`}
-              >
-                Token tUSDT
-              </button>
-            </div>
-
-            <div>
-              <label className="text-xs font-mono text-slate-300 block mb-1.5">
-                Nominal Tarik ({withdrawCurrency === "BNB" ? "tBNB" : "tUSDT"})
-              </label>
-              <input
-                type="number"
-                min={TRADING_UI_CONFIG.WITHDRAW.MIN_AMOUNT}
-                step="any"
-                value={withdrawAmount}
-                onChange={(e) => setWithdrawAmount(Number(e.target.value))}
-                className="w-full bg-[#0b0e14] border border-white/10 rounded-xl px-3.5 py-2.5 text-white font-mono focus:outline-none focus:border-amber-500/50"
-              />
-            </div>
-
-            <div className="flex gap-2 pt-2">
-              <button
-                onClick={() => setIsWithdrawModalOpen(false)}
-                disabled={isSigningWallet}
-                className="flex-1 py-2.5 text-xs text-slate-400 hover:text-white bg-white/5 rounded-xl transition-colors"
-              >
-                Batal
-              </button>
-              <button
-                onClick={handleConfirmWithdraw}
-                disabled={isSigningWallet}
-                className="flex-1 py-2.5 text-xs font-bold text-black bg-amber-400 hover:bg-amber-300 rounded-xl transition-all shadow-md shadow-amber-500/20 disabled:opacity-50 flex items-center justify-center gap-1.5"
-              >
-                {isSigningWallet ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    Memproses di BSC...
-                  </>
-                ) : (
-                  "Konfirmasi Tarik On-Chain"
-                )}
-              </button>
-            </div>
+            )}
           </div>
-        </div>
-      )}
-      {/* ─── MODAL: AI AUTO SWAP CONFIRMATION ──────────────────────── */}
-      {isAutoConfirmOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in">
-          <div className="bg-[#12161f] border border-amber-500/30 rounded-2xl p-6 max-w-md w-full space-y-4 shadow-2xl relative">
-            <button
-              onClick={() => setIsAutoConfirmOpen(false)}
-              className="absolute top-4 right-4 text-slate-400 hover:text-white"
-            >
-              <X className="w-5 h-5" />
-            </button>
 
-            <div className="flex items-center gap-2.5 text-amber-400">
-              <Bot className="w-6 h-6" />
-              <h3 className="text-base font-bold text-white">
-                Konfirmasi AI Auto Swap
-              </h3>
-            </div>
-
-            <p className="text-xs text-slate-400 leading-relaxed">
-              AI Agent akan menganalisis harga dan perubahan 24 jam BNB/USDT
-              langsung dari Binance, kemudian memakai{" "}
-              <span className="text-amber-300 font-semibold">
-                Fear & Greed Index
-              </span>
-              , dan{" "}
-              <span className="text-amber-300 font-semibold">
-                Momentum 24 Jam
-              </span>
-              . Nominal swap dihitung dari saldo tBNB/tUSDT agent yang terbaca
-              on-chain, lalu dieksekusi di PancakeSwap sampai Anda menekan Stop.
-            </p>
-
-            {/* Balance Info */}
-            <div className="bg-[#0b0e14] rounded-xl p-3.5 border border-white/5 space-y-2">
-              <div className="text-[10px] text-slate-400 uppercase tracking-wider font-mono font-bold">
-                Saldo Tersedia di Agent
+          <div className="mt-5 border-t border-line pt-5">
+            {cycle.state === "analyzing" && !shown ? (
+              <div className="flex items-center gap-2 text-sm text-ink-2">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                {tr("Fetching market data and waiting for the model…", "Mengambil data pasar dan menunggu model…")}
               </div>
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-slate-300">tBNB (Native)</span>
-                <span className="text-sm font-bold text-amber-400">
-                  {balances?.bnb_balance.toFixed(4) ?? "0.0000"} tBNB
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-slate-300">tUSDT (Token)</span>
-                <span className="text-sm font-bold text-emerald-400">
-                  ${balances?.usdt_balance.toFixed(4) ?? "0.0000"} tUSDT
-                </span>
-              </div>
-            </div>
-
-            {/* Gas Fee Notice */}
-            <div className="bg-amber-500/10 rounded-xl p-3 border border-amber-500/20">
-              <div className="flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 text-amber-400 mt-0.5 shrink-0" />
-                <div className="text-xs text-amber-300 leading-relaxed">
-                  <span className="font-bold">Gas Fee Reserve:</span> Sistem
-                  otomatis menyisakan{" "}
-                  <span className="font-mono font-bold">
-                    {TRADING_UI_CONFIG.AI_GUARDRAIL.GAS_RESERVE_BNB} tBNB
-                  </span>{" "}
-                  untuk biaya gas (ongkos transaksi blockchain). Sisanya akan
-                  dipakai untuk trading.
+            ) : shown ? (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <span className={cn("text-2xl font-semibold tracking-tight", actionTone(shown.action) === "up" ? "text-up" : actionTone(shown.action) === "down" ? "text-down" : "text-ink")}>
+                    {shown.action}
+                  </span>
+                  <span className="num text-sm text-ink-2">
+                    {shown.confidence.toFixed(1)}% {tr("confidence", "keyakinan")}
+                  </span>
+                  {outcome && <Badge tone={shown.executed ? "up" : "neutral"}>{outcome}</Badge>}
+                  {shown.timestamp && (
+                    <span className="text-xs text-ink-3 sm:ml-auto">{new Date(shown.timestamp).toLocaleString()}</span>
+                  )}
                 </div>
+                {shown.summary && <p className="text-sm leading-relaxed text-ink">{shown.summary}</p>}
+                {shown.reasoning && (
+                  <details className="group rounded border border-line bg-canvas/50">
+                    <summary className="cursor-pointer select-none px-3 py-2 text-xs text-ink-2 hover:text-ink">
+                      {tr("Model reasoning", "Alasan model")}
+                    </summary>
+                    <p className="whitespace-pre-line border-t border-line px-3 py-3 text-[13px] leading-relaxed text-ink-2">
+                      {shown.reasoning}
+                    </p>
+                  </details>
+                )}
+                {cycle.state === "error" && cycle.error && <p className="text-xs text-down">{cycle.error}</p>}
               </div>
-            </div>
-
-            <div className="flex gap-2 pt-1">
-              <button
-                onClick={() => setIsAutoConfirmOpen(false)}
-                className="flex-1 py-2.5 text-xs text-slate-400 hover:text-white bg-white/5 rounded-xl transition-colors"
-              >
-                Batal
-              </button>
-              <button
-                onClick={handleAutoTradeExecute}
-                className="flex-1 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 rounded-xl transition-all shadow-md shadow-amber-500/20 flex items-center justify-center gap-1.5"
-              >
-                <Play className="w-3.5 h-3.5 fill-current" />
-                {isAutoPaused ? "Coba Analisis Lagi" : "Mulai Analisis AI"}
-              </button>
-            </div>
+            ) : (
+              <EmptyState
+                className="py-2"
+                title={cycle.state === "error" ? tr("Last cycle failed", "Siklus terakhir gagal") : tr("No analysis yet", "Belum ada analisis")}
+                description={
+                  cycle.state === "error"
+                    ? cycle.error
+                    : isConnected
+                      ? tr("Run an analysis to get the agent's first call.", "Jalankan analisis untuk mendapat keputusan pertama agen.")
+                      : tr("Connect a wallet to see this wallet's history.", "Hubungkan wallet untuk melihat riwayatnya.")
+                }
+              />
+            )}
           </div>
-        </div>
-      )}
+        </Panel>
+
+        {/* Manual trade */}
+        <Panel title={tr("Manual swap", "Swap manual")} meta="PancakeSwap V2">
+          <Field
+            label={tr("Size", "Ukuran")}
+            htmlFor="swap-size"
+            hint={tr(
+              "Buy swaps tBNB → tUSDT. Sell swaps tUSDT → tBNB. Swapping by hand stops the agent.",
+              "Beli menukar tBNB → tUSDT. Jual menukar tUSDT → tBNB. Swap manual akan menghentikan agen.",
+            )}
+          >
+            <div className="relative">
+              <input
+                id="swap-size"
+                type="number"
+                inputMode="decimal"
+                min="0"
+                step="any"
+                value={amountUsdt}
+                onChange={(e) => setAmountUsdt(e.target.value)}
+                className="field num pr-16"
+              />
+              <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-ink-3">tUSDT</span>
+            </div>
+          </Field>
+          <div className="mt-4 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => void handleManualSwap("BUY")}
+              disabled={swapping !== null || !configured || !Number(amountUsdt)}
+              className="btn-buy"
+            >
+              {swapping === "BUY" && <Loader2 className="h-4 w-4 animate-spin" />}
+              {tr("Buy", "Beli")}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleManualSwap("SELL")}
+              disabled={swapping !== null || !configured || !Number(amountUsdt)}
+              className="btn-sell"
+            >
+              {swapping === "SELL" && <Loader2 className="h-4 w-4 animate-spin" />}
+              {tr("Sell", "Jual")}
+            </button>
+          </div>
+        </Panel>
+      </div>
+
+      {/* Decision log */}
+      <Panel title={tr("Decision log", "Log keputusan")} meta={activity.length ? `${activity.length}` : undefined} bodyClassName="p-0">
+        {historyError && (
+          <div className="px-4 pt-4">
+            <Callout tone="warn">
+              {tr(
+                "History from Supabase isn't available. Check the backend connection and database migrations.",
+                "Riwayat Supabase belum tersedia. Periksa koneksi backend dan migrasi database.",
+              )}
+            </Callout>
+          </div>
+        )}
+        {activity.length === 0 ? (
+          <EmptyState
+            className="px-4"
+            title={tr("Empty", "Kosong")}
+            description={tr(
+              "Every analysis and swap is written here and stays after the agent stops.",
+              "Setiap analisis dan swap tercatat di sini dan tetap ada setelah agen berhenti.",
+            )}
+          />
+        ) : (
+          <ul className="max-h-[420px] overflow-y-auto">
+            {activity.map((row) => (
+              <li key={row.id} className="grid grid-cols-[3.5rem_1fr_auto] gap-x-3 border-b border-line/60 px-4 py-3 last:border-b-0">
+                <span className="pt-0.5">
+                  <Badge tone={actionTone(row.action)}>{row.action}</Badge>
+                </span>
+                <div className="min-w-0">
+                  <p className="line-clamp-2 text-sm text-ink">{row.summary || "—"}</p>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-ink-3">
+                    {row.confidence !== null && <span className="num">{row.confidence.toFixed(1)}%</span>}
+                    <span className={cn(kindLabel[row.kind].tone === "up" && "text-up", kindLabel[row.kind].tone === "down" && "text-down", kindLabel[row.kind].tone === "warn" && "text-warn")}>
+                      {kindLabel[row.kind].text}
+                    </span>
+                    {row.explorerUrl && (
+                      <a href={row.explorerUrl} target="_blank" rel="noreferrer" title={row.txHash} className="inline-flex items-center gap-1 font-mono hover:text-ink">
+                        {shortHash(row.txHash ?? "")}
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+                <span className="num whitespace-nowrap text-xs text-ink-3">
+                  {new Date(row.timestamp).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+
+      {/* Deposit */}
+      <Modal
+        open={depositOpen}
+        onClose={() => setDepositOpen(false)}
+        dismissable={!isSigning}
+        title={tr("Deposit to the agent", "Setor ke agen")}
+        description={tr(
+          "Sends test funds from your wallet to the agent's signer. Your wallet will ask you to sign.",
+          "Mengirim dana testnet dari wallet Anda ke signer agen. Wallet akan meminta tanda tangan.",
+        )}
+        footer={
+          <>
+            <button type="button" className="btn-ghost" onClick={() => setDepositOpen(false)} disabled={isSigning}>
+              {tr("Cancel", "Batal")}
+            </button>
+            <button type="button" className="btn-primary" onClick={() => void handleConfirmDeposit()} disabled={isSigning || !Number(depositAmount)}>
+              {isSigning && <Loader2 className="h-4 w-4 animate-spin" />}
+              {isSigning ? tr("Confirm in wallet…", "Konfirmasi di wallet…") : tr(`Deposit ${tokenName(depositToken)}`, `Setor ${tokenName(depositToken)}`)}
+            </button>
+          </>
+        }
+      >
+        <Field label={tr("Token", "Token")}>
+          <Segmented<Token>
+            value={depositToken}
+            onChange={(t) => {
+              setDepositToken(t);
+              setDepositAmount(String(t === "BNB" ? TRADING_UI_CONFIG.DEPOSIT.DEFAULT_BNB : TRADING_UI_CONFIG.DEPOSIT.DEFAULT_USDT));
+            }}
+            options={tokenOptions}
+          />
+        </Field>
+        <Field label={tr("Amount", "Jumlah")} htmlFor="deposit-amount">
+          <div className="relative">
+            <input
+              id="deposit-amount"
+              type="number"
+              inputMode="decimal"
+              step="any"
+              min={TRADING_UI_CONFIG.DEPOSIT.MIN_AMOUNT}
+              value={depositAmount}
+              onChange={(e) => setDepositAmount(e.target.value)}
+              className="field num pr-16"
+            />
+            <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-ink-3">{tokenName(depositToken)}</span>
+          </div>
+        </Field>
+      </Modal>
+
+      {/* Withdraw */}
+      <Modal
+        open={withdrawOpen}
+        onClose={() => setWithdrawOpen(false)}
+        dismissable={!isSigning}
+        title={tr("Withdraw from the agent", "Tarik dari agen")}
+        description={
+          <>
+            {tr("The agent sends the tokens to ", "Agen mengirim token ke ")}
+            <span className="font-mono text-ink">{userAddress ? shortHash(userAddress, 8, 6) : "—"}</span>.
+          </>
+        }
+        footer={
+          <>
+            <button type="button" className="btn-ghost" onClick={() => setWithdrawOpen(false)} disabled={isSigning}>
+              {tr("Cancel", "Batal")}
+            </button>
+            <button type="button" className="btn-primary" onClick={() => void handleConfirmWithdraw()} disabled={isSigning || !Number(withdrawAmount)}>
+              {isSigning && <Loader2 className="h-4 w-4 animate-spin" />}
+              {isSigning ? tr("Processing…", "Memproses…") : tr(`Withdraw ${tokenName(withdrawToken)}`, `Tarik ${tokenName(withdrawToken)}`)}
+            </button>
+          </>
+        }
+      >
+        <Field label={tr("Token", "Token")}>
+          <Segmented<Token>
+            value={withdrawToken}
+            onChange={(t) => {
+              setWithdrawToken(t);
+              setWithdrawAmount(String(t === "BNB" ? TRADING_UI_CONFIG.WITHDRAW.DEFAULT_BNB : TRADING_UI_CONFIG.WITHDRAW.DEFAULT_USDT));
+            }}
+            options={tokenOptions}
+          />
+        </Field>
+        <Field
+          label={tr("Amount", "Jumlah")}
+          htmlFor="withdraw-amount"
+          hint={
+            balances
+              ? `${tr("Agent holds", "Agen memegang")} ${withdrawToken === "BNB" ? fmtNum(balances.bnb_balance, 4) : fmtNum(balances.usdt_balance, 4)} ${tokenName(withdrawToken)}`
+              : undefined
+          }
+        >
+          <div className="relative">
+            <input
+              id="withdraw-amount"
+              type="number"
+              inputMode="decimal"
+              step="any"
+              min={TRADING_UI_CONFIG.WITHDRAW.MIN_AMOUNT}
+              value={withdrawAmount}
+              onChange={(e) => setWithdrawAmount(e.target.value)}
+              className="field num pr-16"
+            />
+            <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-ink-3">{tokenName(withdrawToken)}</span>
+          </div>
+        </Field>
+      </Modal>
+
+      {/* Start confirm */}
+      <Modal
+        open={confirmStart}
+        onClose={() => setConfirmStart(false)}
+        title={tr("Run an analysis cycle?", "Jalankan siklus analisis?")}
+        description={tr(
+          "The agent reads BNB/USDT from Binance, the Fear & Greed index and a 24h Monte Carlo run, then asks Gemini for a call. If the signal clears the guardrails it swaps on PancakeSwap with the agent's funds.",
+          "Agen membaca BNB/USDT dari Binance, indeks Fear & Greed, dan simulasi Monte Carlo 24 jam, lalu meminta keputusan dari Gemini. Jika sinyal lolos guardrail, agen swap di PancakeSwap memakai dana agen.",
+        )}
+        footer={
+          <>
+            <button type="button" className="btn-ghost" onClick={() => setConfirmStart(false)}>
+              {tr("Cancel", "Batal")}
+            </button>
+            <button type="button" className="btn-primary" onClick={() => void handleStart()}>
+              <Play className="h-3.5 w-3.5 fill-current" />
+              {tr("Run analysis", "Jalankan analisis")}
+            </button>
+          </>
+        }
+      >
+        <dl className="rounded border border-line text-sm">
+          {[
+            [tr("Agent tBNB", "tBNB agen"), balances ? fmtNum(balances.bnb_balance, 4) : "—"],
+            [tr("Agent tUSDT", "tUSDT agen"), balances ? fmtNum(balances.usdt_balance, 4) : "—"],
+            [tr("Kept for gas", "Disisakan untuk gas"), `${GUARD.GAS_RESERVE_BNB} tBNB`],
+            [tr("Entry threshold", "Ambang masuk"), `${GUARD.ALPHA_ENTRY_THRESHOLD * 100} pts`],
+          ].map(([k, v]) => (
+            <div key={k} className="flex justify-between border-b border-line px-3 py-2 last:border-b-0">
+              <dt className="text-ink-2">{k}</dt>
+              <dd className="num text-ink">{v}</dd>
+            </div>
+          ))}
+        </dl>
+      </Modal>
     </div>
   );
 }

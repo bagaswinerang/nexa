@@ -1,39 +1,41 @@
 "use client";
 
 import { useLanguage } from "@/components/layout/language-provider";
+import { cn } from "@/lib/utils";
+
+const OPTIONS = [
+  { value: "en", label: "EN", name: "English" },
+  { value: "id", label: "ID", name: "Bahasa Indonesia" },
+] as const;
 
 export default function LanguageSelector({ className = "" }: { className?: string }) {
   const { language, setLanguage } = useLanguage();
 
   return (
     <div
-      className={`inline-flex items-center rounded-lg border border-white/10 bg-white/[0.03] p-0.5 text-xs font-semibold backdrop-blur-sm ${className}`}
-      aria-label="Language selector"
+      role="radiogroup"
+      aria-label="Language"
+      className={cn("inline-flex h-8 items-center rounded border border-line-strong p-0.5", className)}
     >
-      <button
-        type="button"
-        onClick={() => setLanguage("en")}
-        aria-pressed={language === "en"}
-        className={`rounded-md px-2.5 py-1 text-xs font-mono font-medium transition-all duration-200 ${
-          language === "en"
-            ? "bg-[#26A17B] text-black shadow-sm font-bold"
-            : "text-gray-400 hover:text-white"
-        }`}
-      >
-        ENG
-      </button>
-      <button
-        type="button"
-        onClick={() => setLanguage("id")}
-        aria-pressed={language === "id"}
-        className={`rounded-md px-2.5 py-1 text-xs font-mono font-medium transition-all duration-200 ${
-          language === "id"
-            ? "bg-[#26A17B] text-black shadow-sm font-bold"
-            : "text-gray-400 hover:text-white"
-        }`}
-      >
-        IND
-      </button>
+      {OPTIONS.map((option) => {
+        const active = language === option.value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            title={option.name}
+            onClick={() => setLanguage(option.value)}
+            className={cn(
+              "h-full rounded-[4px] px-2 text-xs font-medium transition-colors",
+              active ? "bg-raised text-ink" : "text-ink-3 hover:text-ink",
+            )}
+          >
+            {option.label}
+          </button>
+        );
+      })}
     </div>
   );
 }

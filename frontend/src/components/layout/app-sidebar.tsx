@@ -1,21 +1,13 @@
 "use client";
 
 import { useEffect } from "react";
-
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  BarChart3,
-  Home,
-  Wallet2,
-  Zap,
-  LogOut,
-} from "lucide-react";
+import { ArrowLeft, BookText, LayoutGrid, LineChart, Radio, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useLanguage } from "@/components/layout/language-provider";
-
 import NexaLettermark from "@/components/brand/logo";
-import { X } from "lucide-react";
+import LanguageSelector from "@/components/layout/language-selector";
+import { useTr } from "@/components/ui/kit";
 
 interface AppSidebarProps {
   isOpen?: boolean;
@@ -24,100 +16,91 @@ interface AppSidebarProps {
 
 export default function AppSidebar({ isOpen = false, onClose }: AppSidebarProps) {
   const pathname = usePathname();
-  const { t } = useLanguage();
+  const tr = useTr();
+
   const navItems = [
-    { href: "/dashboard", label: t("overview"), icon: Home },
-    {
-      href: "/dashboard/live-agent",
-      label: t("liveAgentDex"),
-      icon: Zap,
-      badge: "LIVE",
-      badgeClass: "bg-amber-500/20 text-amber-300 border-amber-500/30",
-    },
-    { href: "/dashboard/finance", label: t("finance"), icon: Wallet2 },
-    { href: "/dashboard/quant", label: "Quant Lab", icon: BarChart3 },
+    { href: "/dashboard", label: tr("Overview", "Ringkasan"), icon: LayoutGrid },
+    { href: "/dashboard/live-agent", label: tr("Live agent", "Agen live"), icon: Radio },
+    { href: "/dashboard/finance", label: tr("Journal", "Jurnal"), icon: BookText },
+    { href: "/dashboard/quant", label: tr("Quant lab", "Lab kuant"), icon: LineChart },
   ];
 
-  // Close on route change on mobile
+  // Close the mobile drawer whenever the route changes.
   useEffect(() => {
-    if (isOpen && onClose) {
-      onClose();
-    }
+    if (isOpen) onClose?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname]);
 
   return (
     <>
-      {/* Mobile Backdrop */}
       {isOpen && (
-        <div 
-          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-40 md:hidden"
+        <button
+          type="button"
+          aria-label={tr("Close menu", "Tutup menu")}
+          className="fixed inset-0 z-40 bg-black/60 md:hidden"
           onClick={onClose}
         />
       )}
-      
-      <aside 
+
+      <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-50 flex flex-col w-64 border-r border-white/5 bg-[#080b11] backdrop-blur-xl transition-transform duration-300 md:relative md:translate-x-0 md:bg-surface/50",
-          isOpen ? "translate-x-0" : "-translate-x-full"
+          "fixed inset-y-0 left-0 z-50 flex w-60 flex-col border-r border-line bg-canvas transition-transform duration-200",
+          "md:static md:translate-x-0",
+          isOpen ? "translate-x-0" : "-translate-x-full",
         )}
       >
-        {/* Logo */}
-        <div className="flex items-center justify-between px-6 py-6 border-b border-white/5">
-          <Link href="/dashboard" className="flex items-center">
-            <NexaLettermark variant="hex-slash" size={34} showWordmark={true} />
+        <div className="flex h-14 items-center justify-between px-4">
+          <Link href="/dashboard" aria-label="Nexa">
+            <NexaLettermark size={22} showWordmark />
           </Link>
-          {onClose && (
-            <button 
-              onClick={onClose}
-              className="md:hidden p-2 rounded-xl text-gray-400 hover:text-white hover:bg-white/5 transition-all"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="icon-btn md:hidden"
+            aria-label={tr("Close menu", "Tutup menu")}
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
-      {/* Navigation */}
-      <nav className="flex-1 px-4 py-6 space-y-1">
-        <div className="text-xs text-gray-500 uppercase tracking-wider px-4 mb-3">
-          {t("menu")}
+        <nav className="flex-1 space-y-0.5 px-2 py-2" aria-label="Dashboard">
+          {navItems.map((item) => {
+            const active = pathname === item.href;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "flex h-8 items-center gap-2.5 rounded px-2.5 text-sm transition-colors",
+                  active ? "bg-raised text-ink" : "text-ink-2 hover:bg-raised/60 hover:text-ink",
+                )}
+              >
+                <item.icon className={cn("h-4 w-4 shrink-0", active ? "text-ink" : "text-ink-3")} />
+                {item.label}
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className="space-y-3 border-t border-line p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-ink-3">{tr("Network", "Jaringan")}</span>
+            <span className="text-xs text-ink-2">BSC Testnet · 97</span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-ink-3">{tr("Language", "Bahasa")}</span>
+            <LanguageSelector />
+          </div>
+          <Link
+            href="/"
+            className="flex items-center gap-1.5 pt-1 text-xs text-ink-3 transition-colors hover:text-ink"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            {tr("Back to site", "Kembali ke situs")}
+          </Link>
         </div>
-        {navItems.map((item) => {
-          const isActive = pathname === item.href;
-
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={cn(isActive ? "nav-item-active" : "nav-item")}
-            >
-              <item.icon className="w-5 h-5 shrink-0" />
-              <span className="truncate">{item.label}</span>
-              {item.badge && (
-                <span
-                  className={cn(
-                    "ml-auto text-[9px] font-mono px-1.5 py-0.5 rounded border font-semibold",
-                    item.badgeClass,
-                  )}
-                >
-                  {item.badge}
-                </span>
-              )}
-              {isActive && !item.badge && (
-                <div className="ml-auto w-1.5 h-1.5 rounded-full bg-accent" />
-              )}
-            </Link>
-          );
-        })}
-      </nav>
-
-      {/* Bottom */}
-      <div className="px-4 py-4 border-t border-white/5 space-y-2">
-        <Link href="/" className="nav-item w-full">
-          <LogOut className="w-5 h-5" />
-          <span>{t("exitDashboard")}</span>
-        </Link>
-      </div>
-    </aside>
+      </aside>
     </>
   );
 }

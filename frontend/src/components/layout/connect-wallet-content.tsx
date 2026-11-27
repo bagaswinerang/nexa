@@ -4,17 +4,12 @@ import { ConnectButton } from "@rainbow-me/rainbowkit";
 
 export default function ConnectWalletContent() {
   return (
-    <div className="flex items-center shrink-0 origin-right scale-[0.92] sm:scale-100 transition-transform">
+    <div className="flex shrink-0 items-center">
       <ConnectButton
-        showBalance={{
-          smallScreen: false,
-          largeScreen: true,
-        }}
-        chainStatus="icon"
-        accountStatus={{
-          smallScreen: "avatar",
-          largeScreen: "full",
-        }}
+        label="Connect wallet"
+        showBalance={{ smallScreen: false, largeScreen: true }}
+        chainStatus={{ smallScreen: "none", largeScreen: "icon" }}
+        accountStatus={{ smallScreen: "avatar", largeScreen: "address" }}
       />
     </div>
   );
