@@ -1,163 +1,93 @@
-# NEXA — AI-Powered DeFi Finance Dashboard
+# Nexa — Ringkasan Proyek
 
-## 🎯 Tujuan Proyek
-Membangun platform keuangan terdesentralisasi (DeFi) berbasis Web3 yang menggabungkan:
-- **AI Chatbot** (Gemini) dengan Function Calling untuk analisis pasar real-time
-- **Monte Carlo Simulation** untuk prediksi harga crypto (GBM model)
-- **Smart Contracts** di BSC Testnet untuk identitas & jurnal keuangan on-chain
-- **Dashboard** interaktif untuk cashflow harian + analisis kuantitatif
+## Tujuan
+
+Nexa adalah agen trading BNB/USDT di BNB Smart Chain testnet.
+
+- **Keputusan:** BUY/SELL/HOLD dihitung model numerik deterministik dari 7 faktor pasar.
+- **Penjelasan:** Gemini cuma menulis penjelasannya dan tidak bisa mengubah aksi.
+- **Eksekusi:** swap tBNB ↔ tUSDT di PancakeSwap V2 dari wallet signer milik agen.
+- **Pencatatan:** setiap keputusan dan transaksi disimpan di Supabase beserta hash BscScan, lalu prediksinya dinilai terhadap harga Binance semenit kemudian.
+
+Penjelasan lengkap untuk juri dan pengguna ada di [README.md](README.md).
 
 ---
 
-## 🏗️ Arsitektur Microservice
+## Arsitektur
 
 ```
 [Frontend Next.js :3000]
-         │
-         └→ (semua request masuk ke sini dulu)
-[Backend Hono (TypeScript) :3001]  ← Orchestrator / Pusat Komando
-         │                │
-         │                └→ (khusus perhitungan berat)
-         │        [Python (FastAPI) :3002]  ← Kalkulator Monte Carlo
-         │
-         └→ (chat, transaksi, dll)
-   [Gemini AI, Supabase, dll]
+        │  /api/backend (proxy same-origin)
+        ▼
+[Backend Hono :3001]  ← pusat: sinyal, loop agen, eksekusi, jurnal, chat
+   │        │         │                │
+   │        │         │                └→ PancakeSwap V2 (BSC testnet) via wallet signer agen
+   │        │         └→ Supabase (Postgres + pgvector)
+   │        └→ Gemini 4 Hydrogen (penjelasan + chat), gemini-embedding-001
+   ▼
+[Engine FastAPI :3002]  ← Monte Carlo (NumPy) + data pasar Binance
 ```
 
----
-
-## 📁 Struktur Folder
-
-| Folder | Tech Stack | Port | Tanggung Jawab |
+| Folder | Stack | Port | Tanggung jawab |
 |:---|:---|:---|:---|
-| `contracts/` | Foundry + Solidity | — | Smart contracts BSC Testnet |
-| `backend/` | Hono + TypeScript | `:3001` | Pusat komando: routing, chat AI, CRUD transaksi |
-| `engine/` | FastAPI + Python + NumPy | `:3002` | Khusus perhitungan berat: Monte Carlo & data pasar |
-| `frontend/` | Next.js 15 + Tailwind | `:3000` | UI dashboard, grafik, chatbot, signing Web3 |
+| `contracts/` | Foundry + Solidity 0.8.24 | — | Kontrak identitas agen (soulbound ERC-721) |
+| `backend/` | Hono + TypeScript + viem | `:3001` | Sinyal 7 faktor, loop agen, swap, jurnal, paper trading, chat |
+| `engine/` | FastAPI + NumPy (Python 3.11) | `:3002` | Simulasi Monte Carlo GBM dan data pasar Binance |
+| `frontend/` | Next.js 15 + Tailwind + wagmi | `:3000` | Dashboard, grafik, chat, tanda tangan wallet |
 
 ---
 
-## 📂 Detail File per Folder
+## File penting
 
-### `contracts/` — Smart Contracts (Foundry + Solidity)
-- `src/NexaIdentity.sol` — Kontrak identitas user on-chain
-- `src/NexaJournal.sol` — Kontrak jurnal keuangan on-chain
-- `script/Deploy.s.sol` — Script deployment ke BSC Testnet
-- `test/Nexa.t.sol` — Unit tests untuk smart contracts
-- `foundry.toml` — Konfigurasi Foundry
+### `contracts/`
+- `src/NexaAgentIdentity.sol`: NFT identitas agen, soulbound (satu per owner), menyimpan wallet agen dan URI metadata.
+- `script/DeployAgentIdentity.s.sol`: script deploy ke BSC testnet.
+- `broadcast/DeployAgentIdentity.s.sol/97/`: catatan deploy ke `0xD28C0817e9FD45cA99E1Ff154925c87a335e2F5a`.
 
-### `backend/` — Backend Utama (Hono + TypeScript)
-- `src/index.ts` — Entry point Hono server (:3001)
-- `src/routes/monte-carlo.route.ts` — Terima request → panggil Python → return
-- `src/routes/chat.route.ts` — Chat Gemini AI + Function Calling
-- `src/routes/transaction.route.ts` — CRUD cashflow harian (Supabase)
-- `src/services/quant-client.ts` — HTTP client ke Python service (:3002)
-- `src/services/gemini.ts` — Google Gemini SDK + Tools
-- `src/lib/supabase.ts` — Supabase client
-- `src/lib/env.ts` — Environment variables validation
-- `src/types/index.ts` — TypeScript type definitions
+### `backend/`
+- `src/index.ts`: entry point, mendaftarkan route `/monte-carlo`, `/chat`, `/transactions`, `/live-trading`, `/health`, `/ready`.
+- `src/config/trading-rules.ts`: **semua angka strategi** (bobot faktor, ambang ±0,15, cooldown 5 menit, ukuran maks. 25%, cadangan gas, biaya paper trading).
+- `src/services/trading-forecast.ts`: skor 7 faktor dan alpha, plus penjelasan dari Gemini.
+- `src/services/ai-recommend.ts`: mengubah alpha jadi BUY/SELL/HOLD dan ukuran posisi.
+- `src/services/autonomous-trading-service.ts`: loop agen (siklus tiap 5 menit sampai dihentikan, tutup paksa posisi setelah 24 jam).
+- `src/services/pancakeswap-service.ts`: eksekusi swap, saldo, dan penarikan on-chain.
+- `src/services/paper-trading-service.ts`: menyimpan prediksi dan menilainya setelah 1 menit.
+- `src/services/gemini.ts`: chat dengan function calling, beserta urutan model fallback.
+- `src/services/embedding.ts`: embedding untuk pencarian semantik.
+- `migrations/`: skema Supabase. Jalankan `schema.sql`, lalu `paper-trading.sql`, lalu `semantic-search.sql`.
 
-### `engine/` — Mesin Hitung (Python + FastAPI)
-- `main.py` — Entry point FastAPI server (:3002)
-- `services/monte_carlo.py` — Rumus GBM + NumPy (3.000 simulasi)
-- `services/market_data.py` — Fetcher harga Binance + Fear & Greed Index
-- `models/schemas.py` — Pydantic model (request/response)
-- `requirements.txt` — Dependencies: numpy, fastapi, uvicorn, httpx
+### `engine/`
+- `main.py`: endpoint `/health`, `/market-data/{symbol}`, `/market-data/{symbol}/candles`, dan `/simulate`.
+- `services/monte_carlo.py`: GBM dengan NumPy (default 3.000 jalur).
+- `services/market_data.py`: data Binance dan Fear & Greed.
 
-### `frontend/` — Frontend (Next.js 15 + Tailwind)
-- `src/app/layout.tsx` — Root layout
-- `src/app/page.tsx` — Landing page
-- `src/app/dashboard/layout.tsx` — Dashboard layout with sidebar
-- `src/app/dashboard/page.tsx` — Dashboard home
-- `src/app/dashboard/finance/page.tsx` — Halaman cashflow & transaksi
-- `src/app/dashboard/quant/page.tsx` — Halaman analisis Monte Carlo
-- `src/components/layout/app-sidebar.tsx` — Sidebar navigasi
-- `src/components/layout/connect-wallet.tsx` — Tombol connect wallet Web3
-- `src/components/dashboard/balance-cards.tsx` — Kartu saldo & ringkasan
-- `src/components/dashboard/monte-carlo-chart.tsx` — Grafik hasil simulasi
-- `src/components/chat/chat-drawer.tsx` — Drawer/panel chatbot AI
-- `src/components/chat/chat-messages.tsx` — Komponen pesan chat
-- `src/hooks/use-monte-carlo.ts` — Hook untuk simulasi Monte Carlo
-- `src/hooks/use-nexa-contract.ts` — Hook untuk interaksi smart contract
-- `src/lib/api.ts` — Wrapper ke Hono backend
-- `src/lib/wagmi.ts` — Konfigurasi Wagmi (Web3)
-- `src/lib/contracts.ts` — ABI & address smart contracts
-- `src/lib/utils.ts` — Utility functions
-- `src/types/monte-carlo.d.ts` — Type definitions Monte Carlo
-- `src/types/transaction.d.ts` — Type definitions transaksi
+### `frontend/`
+- `src/app/page.tsx`: landing page dengan ticker live dan penjelasan alur keputusan.
+- `src/app/dashboard/`: halaman Overview, Live agent, Journal (`finance/`), dan Quant lab (`quant/`).
+- `src/components/ui/kit.tsx`: komponen UI bersama (Panel, Stat, Badge, Modal, dan lainnya) serta helper format angka.
+- `src/components/dashboard/live-pancakeswap-card.tsx`: kontrol agen, swap manual, setor/tarik, dan log keputusan.
+- `src/components/dashboard/monte-carlo-chart.tsx`: fan chart persentil dan histogram harga akhir.
+- `src/components/chat/`: panel asisten "Tanya Nexa".
+- `src/lib/api.ts`: wrapper ke backend. `src/lib/ledger.ts`: aturan tampilan entri jurnal.
+- `tailwind.config.ts` dan `src/app/globals.css`: token desain.
 
 ---
 
-## 🔄 Alur Monte Carlo
+## Prinsip desain UI
 
-```
-[User ketik di chat] → [Frontend :3000]
-                              │
-                        POST /api/chat
-                              │
-                        [Hono BE :3001]
-                              │
-                   Gemini memanggil tool:
-                   "analyze_market(BNBUSDT)"
-                              │
-                   POST /simulate → HTTP internal
-                              │
-                   [Python Engine :3002]
-                        NumPy hitung
-                        3.000 simulasi
-                              │
-                   Return JSON hasil probabilitas
-                              │
-                   [Hono BE :3001]
-                   Gemini merangkum hasilnya
-                              │
-                   [Frontend :3000]
-                   Tampilkan grafik + jawaban chat
-```
+Tujuannya tampilan yang tenang dan padat data, bukan template "AI" yang generik.
+
+- **Warna:**
+  - Permukaan abu-abu netral.
+  - Hijau brand cuma untuk logo dan satu aksi utama per layar.
+  - Hijau/merah hanya untuk angka naik/turun.
+- **Font:** IBM Plex Sans/Mono dengan angka tabular.
+- **Gaya:** tanpa glow, gradien, glassmorphism, atau emoji.
+- **Konten:** angka di UI harus nyata (dari API atau config), bukan placeholder.
+- **Bahasa:** semua teks dua bahasa lewat `useTr()`.
 
 ---
 
-## 🚀 Cara Menjalankan (Development)
+## Cara menjalankan
 
-```bash
-# Terminal 1: Python Engine
-cd nexa/engine
-pip install -r requirements.txt
-uvicorn main:app --port 3002
-
-# Terminal 2: Hono Backend
-cd nexa/backend
-npm install
-npm run dev    # → localhost:3001
-
-# Terminal 3: Next.js Frontend
-cd nexa/frontend
-npm install
-npm run dev    # → localhost:3000
-```
-
----
-
-## 🔑 Environment Variables yang Dibutuhkan
-
-### `backend/.env`
-```env
-GOOGLE_GEMINI_API_KEY=
-SUPABASE_URL=
-SUPABASE_ANON_KEY=
-PYTHON_ENGINE_URL=http://localhost:3002
-```
-
-### `engine/.env`
-```env
-BINANCE_API_KEY=
-BINANCE_SECRET_KEY=
-```
-
-### `frontend/.env.local`
-```env
-NEXT_PUBLIC_BACKEND_URL=http://localhost:3001
-NEXT_PUBLIC_BSC_TESTNET_RPC=https://data-seed-prebsc-1-s1.binance.org:8545
-NEXT_PUBLIC_NEXA_IDENTITY_ADDRESS=
-NEXT_PUBLIC_NEXA_JOURNAL_ADDRESS=
-```
+Langkah lengkapnya ada di [README.md](README.md#running-locally), dan cara menyiapkan semua key ada di [SETUP_GUIDE.md](SETUP_GUIDE.md).

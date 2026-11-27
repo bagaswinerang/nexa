@@ -1,54 +1,79 @@
-# 🤖 Catatan Pendaftaran AI Trading Agent — NEXA
+# Catatan Registrasi Agen — Nexa
 
-Dokumen ini mencatat detail arsitektur, kebutuhan env, dan standar pendaftaran Nexa AI Agent di ekosistem Web3 / BNB Chain.
-
----
-
-## 📌 1. Standar Pendaftaran AI Agent di BNB Chain
-
-Untuk mendaftarkan Nexa AI Agent agar terverifikasi secara on-chain:
-
-### A. Identitas Agen On-Chain (ERC-8004 / Verifiable Agent)
-1. **Agent Wallet Address:** Alamat wallet khusus yang dipegang oleh Nexa Agent bot (`0x...`).
-2. **Agent URI Metadata (`NEXA_AGENT_URI`):**
-   - Format: `ipfs://...` atau URL JSON statis.
-   - Berisi schema JSON: nama agent (`Nexa Quant Agent`), versi strategi (GBM Monte Carlo Price Simulator), developer, deskripsi kapabilitas, dan contract addresses.
-3. **On-Chain Verifier Contracts:**
-   - **Identity Contract:** Memetakan wallet agen ke owner & metadata URI (sudah disiapkan di [NexaIdentity.sol](file:///c:/Users/Bagas%20Winerang/hackathon/nexa/contracts/src/NexaIdentity.sol)).
-   - **Journal Contract:** Mencatat log/hash transaksi on-chain secara append-only untuk verifikasi on-chain yang transparan (sudah disiapkan di [NexaJournal.sol](file:///c:/Users/Bagas%20Winerang/hackathon/nexa/contracts/src/NexaJournal.sol)).
+Status identitas on-chain Nexa Agent di BNB Chain, dan apa yang masih perlu dikerjakan.
 
 ---
 
-## ⚙️ 2. Environment Variables yang Dibutuhkan Saat Pendaftaran Agent
+## 1. Yang sudah ada
 
-Saat tahap registrasi agent diaktifkan nanti, env yang perlu disiapkan:
+**Kontrak identitas:** [`contracts/src/NexaAgentIdentity.sol`](contracts/src/NexaAgentIdentity.sol)
 
-```env
-# --- Identitas On-Chain Nexa Agent ---
-NEXA_AGENT_ADDRESS=0x...            # Alamat wallet bot agent Nexa
-NEXA_AGENT_URI=ipfs://...         # Link IPFS spesifikasi & metadata agent
-NEXA_IDENTITY_CONTRACT=0x...        # Deployed contract NexaIdentity
-NEXA_JOURNAL_CONTRACT=0x...         # Deployed contract NexaJournal
+- **Bentuk:** ERC-721 soulbound bernama `Nexa Autonomous Agent` (`NEXA-AGENT`), mengikuti ide ERC-8004 tentang agen yang bisa diverifikasi.
+- **Satu identitas per owner:** `register` akan revert dengan `AlreadyRegistered` jika owner sudah punya identitas.
+- **Tidak bisa dipindahtangankan:** semua transfer revert dengan `NonTransferable`.
+- **Data yang disimpan:**
+  - `agentOf[owner]` → `agentId`
+  - `agentWallet[agentId]` → wallet signer agen
+  - `tokenURI(agentId)` → URI metadata
+- **Fungsi:** `register(uri, wallet)`, `setAgentURI`, `setAgentWallet`, `agentInfo`, `totalAgents`.
+- **Event:** `AgentRegistered`, `AgentWalletUpdated`, `AgentURIUpdated`.
 
-# --- Signing & Execution Mode ---
-# Opsi 1: Automated Agent Wallet (Private Key)
-NEXA_AGENT_PRIVATE_KEY=...          # Private key agent untuk gas fee tBNB
+**Deployment (BSC testnet, chain 97):**
+- Alamat kontrak: `0xD28C0817e9FD45cA99E1Ff154925c87a335e2F5a`
+- Script deploy: [`contracts/script/DeployAgentIdentity.s.sol`](contracts/script/DeployAgentIdentity.s.sol)
+- Catatan broadcast: `contracts/broadcast/DeployAgentIdentity.s.sol/97/`
 
-# Opsi 2: Trust Wallet Agent Kit (TWAK)
-# TWAK_ACCESS_ID=...
-# TWAK_HMAC_SECRET=...
-# TWAK_WALLET_PASSWORD=...
+**Wallet signer agen:** dikonfigurasi di `backend/.env` lewat `AGENT_PRIVATE_KEY` dan `AGENT_WALLET_ADDRESS`. Wallet ini yang mengeksekusi swap di PancakeSwap V2.
 
-# --- Network ---
-BSC_CHAIN_ID=97                     # 97 (Testnet) / 56 (Mainnet)
-BSC_RPC_URL=https://data-seed-prebsc-1-s1.binance.org:8545
+---
+
+## 2. Cara mendaftarkan agen sekarang
+
+Dashboard belum punya tombol registrasi, jadi pendaftaran dilakukan langsung ke kontrak.
+
+1. Siapkan metadata agen sebagai JSON di IPFS atau URL HTTPS statis. Contoh:
+
+```json
+{
+  "name": "Nexa Quant Agent",
+  "description": "BNB/USDT agent on BSC testnet. Deterministic 7-factor signal; Gemini explains, never decides.",
+  "strategy": "quant-v3",
+  "pair": "BNB/USDT",
+  "venue": "PancakeSwap V2",
+  "agent_wallet": "0x...",
+  "identity_contract": "0xD28C0817e9FD45cA99E1Ff154925c87a335e2F5a"
+}
 ```
 
+2. Buka kontraknya di BscScan testnet, masuk ke **Write contract**, lalu **Connect to Web3** dengan wallet owner.
+3. Panggil `register(uri, wallet)`. Isi `uri` dengan link metadata dan `wallet` dengan alamat wallet signer agen. Jika diisi `0x0`, wallet default-nya `msg.sender`.
+4. Cek hasilnya lewat `agentOf(owner)` dan `agentInfo(agentId)`.
+
 ---
 
-## 🏗️ 3. Kesiapan Nexa Saat Ini
+## 3. Yang belum dikerjakan
 
-Nexa sudah memiliki fondasi smart contract yang tepat:
-- [contracts/src/NexaIdentity.sol](file:///c:/Users/Bagas%20Winerang/hackathon/nexa/contracts/src/NexaIdentity.sol) → Siap meregister profil agent on-chain.
-- [contracts/src/NexaJournal.sol](file:///c:/Users/Bagas%20Winerang/hackathon/nexa/contracts/src/NexaJournal.sol) → Siap mencatat bukti eksekusi / log prediksi finansial on-chain.
-- [contracts/script/Deploy.s.sol](file:///c:/Users/Bagas%20Winerang/hackathon/nexa/contracts/script/Deploy.s.sol) → Script Foundry untuk langsung deploy ke BSC Testnet.
+- **Tombol registrasi di dashboard.** Hook [`frontend/src/hooks/use-nexa-contract.ts`](frontend/src/hooks/use-nexa-contract.ts) dan `NEXT_PUBLIC_NEXA_IDENTITY_ADDRESS` sudah ada, tapi belum dipakai di halaman mana pun. Perlu dicek dulu apakah ABI di `frontend/src/lib/contracts.ts` sudah cocok dengan `NexaAgentIdentity` sebelum dipakai.
+- **Menampilkan identitas di UI.** Misalnya `agentId` dan link ke NFT-nya di halaman Live agent.
+- **Kontrak jurnal on-chain.** Belum ada. Jurnal saat ini disimpan di Supabase, dan setiap swap atau setoran on-chain tetap punya hash BscScan sebagai bukti.
+- **Mainnet.** Ganti `BSC_CHAIN_ID=56`, RPC, router, dan alamat token, lalu deploy ulang kontraknya.
+
+---
+
+## 4. Env terkait
+
+```env
+# backend/.env
+AGENT_PRIVATE_KEY=0x...        # wallet signer agen (khusus testnet)
+AGENT_WALLET_ADDRESS=0x...
+BSC_CHAIN_ID=97                # 97 testnet / 56 mainnet
+BSC_RPC_URL=https://data-seed-prebsc-1-s1.binance.org:8545
+
+# frontend/.env.local
+NEXT_PUBLIC_NEXA_IDENTITY_ADDRESS=0xD28C0817e9FD45cA99E1Ff154925c87a335e2F5a
+
+# contracts/.env (hanya untuk deploy)
+PRIVATE_KEY=                   # tanpa 0x
+BSC_TESTNET_RPC=https://data-seed-prebsc-1-s1.binance.org:8545
+BSCSCAN_API_KEY=
+```

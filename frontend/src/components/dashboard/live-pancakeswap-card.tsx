@@ -384,8 +384,8 @@ export default function LivePancakeSwapCard({ userAddress }: { userAddress: stri
       setNotice({
         tone: "info",
         text: tr(
-          "Analysis started. This runs a single cycle; press Run again for the next one.",
-          "Analisis dimulai. Ini menjalankan satu siklus; tekan Jalankan lagi untuk siklus berikutnya.",
+          `Agent started. It analyses now, then every ${GUARD.COOLDOWN_MINUTES} minutes until you stop it.`,
+          `Agen berjalan. Analisis dimulai sekarang, lalu tiap ${GUARD.COOLDOWN_MINUTES} menit sampai Anda hentikan.`,
         ),
       });
     } catch (err) {
@@ -644,8 +644,8 @@ export default function LivePancakeSwapCard({ userAddress }: { userAddress: stri
                 {isAutoExecuting
                   ? tr("Starting…", "Memulai…")
                   : isAutoPaused
-                    ? tr("Retry analysis", "Coba analisis lagi")
-                    : tr("Run analysis", "Jalankan analisis")}
+                    ? tr("Resume agent", "Lanjutkan agen")
+                    : tr("Start agent", "Mulai agen")}
               </button>
             )}
           </div>
@@ -691,7 +691,7 @@ export default function LivePancakeSwapCard({ userAddress }: { userAddress: stri
                   cycle.state === "error"
                     ? cycle.error
                     : isConnected
-                      ? tr("Run an analysis to get the agent's first call.", "Jalankan analisis untuk mendapat keputusan pertama agen.")
+                      ? tr("Start the agent to get its first call.", "Mulai agen untuk mendapat keputusan pertamanya.")
                       : tr("Connect a wallet to see this wallet's history.", "Hubungkan wallet untuk melihat riwayatnya.")
                 }
               />
@@ -910,10 +910,10 @@ export default function LivePancakeSwapCard({ userAddress }: { userAddress: stri
       <Modal
         open={confirmStart}
         onClose={() => setConfirmStart(false)}
-        title={tr("Run an analysis cycle?", "Jalankan siklus analisis?")}
+        title={tr("Start the agent?", "Mulai agen?")}
         description={tr(
-          "The agent scores BNB/USDT on seven factors (momentum, RSI, volume, Fear & Greed and a 24h Monte Carlo run) and Gemini explains the result. If the signal clears the guardrails, it swaps on PancakeSwap with the agent's funds.",
-          "Agen memberi skor BNB/USDT dari tujuh faktor (momentum, RSI, volume, Fear & Greed, dan simulasi Monte Carlo 24 jam), lalu Gemini menjelaskan hasilnya. Jika sinyal lolos guardrail, agen swap di PancakeSwap memakai dana agen.",
+          "The agent scores BNB/USDT on seven factors (momentum, RSI, volume, Fear & Greed and a 24h Monte Carlo run) and Gemini explains the result. If the signal clears the guardrails, it swaps on PancakeSwap with the agent's funds. It repeats every 5 minutes until you press Stop or swap by hand.",
+          "Agen memberi skor BNB/USDT dari tujuh faktor (momentum, RSI, volume, Fear & Greed, dan simulasi Monte Carlo 24 jam), lalu Gemini menjelaskan hasilnya. Jika sinyal lolos guardrail, agen swap di PancakeSwap memakai dana agen. Siklus diulang tiap 5 menit sampai Anda tekan Hentikan atau swap manual.",
         )}
         footer={
           <>
@@ -922,7 +922,7 @@ export default function LivePancakeSwapCard({ userAddress }: { userAddress: stri
             </button>
             <button type="button" className="btn-primary" onClick={() => void handleStart()}>
               <Play className="h-3.5 w-3.5 fill-current" />
-              {tr("Run analysis", "Jalankan analisis")}
+              {tr("Start agent", "Mulai agen")}
             </button>
           </>
         }

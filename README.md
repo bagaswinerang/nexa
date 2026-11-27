@@ -1,198 +1,171 @@
-# Nexa: Quant Intelligence for DeFi
+# Nexa
 
-> A Web3 AI trading agent for BNB/USDT with on-chain agent identity, verifiable trades, and a RAG chatbot. Live on BSC Testnet.
+> A BNB/USDT trading agent on BNB Smart Chain testnet that shows its work: every call comes with its factor scores, a written explanation and, when it trades, a BscScan hash.
 
-[Demo Video](https://youtu.be/F037XlsFcqI) · [Live App](https://frontend-weld-psi-75sbyfvmt9.vercel.app/) · [Agent Identity Contract on BscScan](https://testnet.bscscan.com/address/0xD28C0817e9FD45cA99E1Ff154925c87a335e2F5a)
+[Live app](https://frontend-weld-psi-75sbyfvmt9.vercel.app/) · [Agent identity contract on BscScan](https://testnet.bscscan.com/address/0xD28C0817e9FD45cA99E1Ff154925c87a335e2F5a)
 
-**Agent Identity Contract (BSC Testnet):** `0xD28C0817e9FD45cA99E1Ff154925c87a335e2F5a`
+**Agent identity contract (BSC testnet):** `0xD28C0817e9FD45cA99E1Ff154925c87a335e2F5a`
 
 ---
 
 ## Problem
 
-Trading BNB/USDT manually is time-consuming, emotional, and impossible to sustain around the clock. Retail traders often decide based on hype or fear, ignore portfolio risk, and have no structured way to weigh statistical probabilities against market sentiment.
+Trading BNB/USDT by hand is tiring and emotional. Most trading bots don't help much, because they're black boxes: you can't see why a trade happened, you can't check it on-chain, and you can't ask about your own history.
 
-Most trading bots are also black boxes: users can't see why a trade happened, can't verify it on-chain, can't tell which agent is acting on their behalf, and can't easily query their own deposit, withdrawal, and trade history.
+## What Nexa does
 
-## Solution
-
-Nexa is a Web3 AI trading agent focused on BNB/USDT. It executes real swaps on PancakeSwap through an autonomous signer wallet, with no repeated wallet pop-ups.
-
-- **Multi-factor decisions:** each trade comes from a weighted score of Monte Carlo simulation (3,000 Geometric Brownian Motion paths), market sentiment, 24-hour momentum, and portfolio risk.
-- **On-chain agent identity:** every wallet gets its own agent ID through a smart contract (1 wallet = 1 agent), so each user's agent is verifiable and traceable.
-- **Full transparency:** every deposit, withdrawal, and trade is recorded with its BscScan transaction hash.
-- **Conversational access:** records are stored in Supabase with vector embeddings that power a Gemini-based RAG chatbot, so users can ask about their own activity in natural language.
-
-Nexa currently runs on BSC Testnet, with mainnet as the next step.
+- **Decides with numbers, explains with an LLM.** A deterministic model scores seven market factors and combines them into one signal. The trade decision comes from that signal. Gemini only writes the explanation and can't change the action.
+- **Trades for real on testnet.** The agent swaps tBNB ↔ tUSDT through the PancakeSwap V2 router from its own signer wallet, so there's no wallet pop-up for every trade.
+- **Keeps receipts.** Every deposit, withdrawal, swap and prediction is stored in Supabase with its BscScan hash. Each prediction is graded against the Binance price a minute later, so accuracy is measured instead of claimed.
+- **Answers questions about your activity.** A Gemini chat assistant uses function calling and vector search over your own journal.
 
 ---
 
-## Core Features
+## How a trade is decided
 
-### 1. Autonomous AI Trading Agent (BNB/USDT)
-- Executes **real swaps on PancakeSwap V2 Router** (tBNB and tUSDT on testnet), not simulated trades.
-- Uses a server-side **autonomous signer wallet**, so trades execute instantly without a wallet pop-up for every action.
-- Users deposit capital to the agent and can withdraw at any time from the dashboard.
-- Manual swap buttons (tUSDT to tBNB, tBNB to tUSDT) and an **AI Auto Swap** mode where the agent decides the direction itself.
-- Every trade produces a BscScan transaction hash, so all activity is publicly verifiable.
+Each cycle runs these steps. While the agent is running, it repeats every 5 minutes until you press Stop or make a manual swap.
 
-### 2. On-Chain Agent Identity ("Agent ID Card")
-- Every wallet is linked to its own agent identity through a smart contract: **1 wallet = 1 agent ID**.
-- The agent logic is the same for everyone, but each wallet has its own on-chain identity, so it is clear which agent acts for which user.
-- This gives every user's agent a verifiable, traceable footprint on BNB Smart Chain.
+1. **Read the market.** Hourly candles plus 5m, 1h, 4h and 24h changes for BNB/USDT from Binance, and the Crypto Fear & Greed index.
+2. **Simulate.** The Python engine runs 3,000 Geometric Brownian Motion paths over 24h and returns the probability that BNB ends higher.
+3. **Score seven factors.** Each factor is scored from −1 to +1 and combined with fixed weights into the signal (alpha):
 
-### 3. Multi-Factor Decision Engine
-The agent combines four weighted factors into one decision score instead of relying on a single indicator:
+   | Factor | Weight | Source |
+   |---|---|---|
+   | Momentum 5m | 10% | Binance 5-minute change |
+   | Momentum 1h | 20% | Binance 1-hour change |
+   | Momentum 4h | 20% | Binance 4-hour change |
+   | RSI (14, hourly) | 15% | Oversold is bullish, overbought is bearish |
+   | Volume | 10% | Z-score of the latest hourly volume, in the direction of the last move |
+   | Sentiment | 10% | Fear & Greed index |
+   | Monte Carlo 24h | 15% | Probability of finishing above spot |
 
-| Factor | Weight | What it measures |
-|---|---|---|
-| Monte Carlo probability | 35% | Outcome probability from 3,000 simulated future price paths |
-| Market sentiment | 25% | Fear & Greed Index plus overall market sentiment |
-| 24h momentum | 20% | Price change and volume over the last 24 hours |
-| Portfolio risk | 20% | Diversification and capital-to-wallet ratio |
+   The weights live in [`backend/src/config/trading-rules.ts`](backend/src/config/trading-rules.ts).
+4. **Apply the guardrails.**
+   - alpha ≥ +0.15 → **BUY** (swap tBNB → tUSDT).
+   - alpha ≤ −0.15 → **SELL** (swap tUSDT → tBNB), only when the agent holds tUSDT.
+   - Anything else → **HOLD**.
+   - At most one trade every 5 minutes.
+   - Size = |alpha| × 25% × (30% target vol ÷ realised vol), capped at 25% of funds.
+   - 0.001 tBNB is always kept for gas.
+   - A tUSDT position held for 24h is closed back to tBNB.
+5. **Explain.** Gemini 4 Hydrogen writes a short note on the market regime and the risks. If Gemini is unavailable, a fallback text is used and the numeric decision still runs.
+6. **Execute and record.** The swap goes through PancakeSwap V2. The decision, factor scores, explanation and tx hash are stored in Supabase and embedded for search.
 
-The weights sum to 100% and live in a single config object, so the strategy can be tuned without rewriting the agent.
-
-### 4. Quant Lab (Monte Carlo Engine)
-A Python 3.12 engine simulates price paths with **Geometric Brownian Motion** (`dS = μS dt + σS dW`), using historical volatility from Binance and CoinGecko data. BNB/USDT is the core pair that feeds the agent; the lab also lets users explore other pairs for analysis only.
-- Horizons: 7, 14, 30, 60, and 90 days
-- Outputs: expected projected price, bullish probability, annualized volatility, probability of a >10% rise or fall, and a P5 to P95 percentile valuation table
-
-*Example run (BNB/USDT, 30 days): 83.3% probability of finishing above entry price, 28.4% annualized volatility, and a P5 to P95 range of about $721 to $983.*
-
-### 5. Financial Journal and Dashboard
-- Overview: active trading equity, realized PnL, total deposited, total withdrawn, live BNB/USDT price, market sentiment, and the latest trades
-- Trading Journal with search and filters (All, Trading PnL, Deposit, Withdrawal)
-- Data is synced to **Supabase** and cross-checked against on-chain proof
-
-### 6. Nexa AI Assistant (RAG Chatbot)
-- Every journal entry and trade is stored in Supabase with **vector embeddings**
-- The chatbot retrieves relevant records through semantic search and answers from the user's real data
-- Powered by **Google Gemini** with a **Thinking Mode** (visible reasoning) and selectable fast models
-- Can also run Monte Carlo analysis, check market data, and give BUY/SELL/HOLD signals on request
-- Example questions: *"How much did I withdraw this week?"*, *"What was my latest trade result?"*, *"Analyze BNB price for the next 30 days."*
-
-### 7. Reliable Data and Wallet Onboarding
-- Live prices, 24h volatility, and Fear & Greed data through multi-region **Binance Vision API** endpoints with automatic fallback
-- Supports MetaMask, Rabby, Trust Wallet, Rainbow, and WalletConnect, with automatic switching to BSC Testnet and balance sync
-- Bilingual interface (English and Indonesian)
+```mermaid
+flowchart TD
+    A[Binance candles + ticker] --> F[7-factor score]
+    S[Fear & Greed] --> F
+    MC[Monte Carlo 24h<br/>3,000 GBM paths] --> F
+    F --> G{alpha vs ±0.15<br/>+ cooldown}
+    G -->|≥ +0.15| B[BUY: tBNB → tUSDT]
+    G -->|≤ −0.15| C[SELL: tUSDT → tBNB]
+    G -->|otherwise| H[HOLD]
+    F --> X[Gemini explains<br/>cannot change action]
+    B --> R[(Supabase journal<br/>+ BscScan hash)]
+    C --> R
+    H --> R
+    X --> R
+    R --> P[Graded vs Binance<br/>1 minute later]
+```
 
 ---
+
+## App
+
+| Page | What it's for |
+|---|---|
+| **Landing** (`/`) | What Nexa does, a live BNB/USDT ticker, and the agent's rules |
+| **Overview** (`/dashboard`) | Live price, agent wallet balances, your capital, recent activity. The current signal is computed only when you press **Get call**, so opening the page doesn't spend a Gemini request. |
+| **Live agent** (`/dashboard/live-agent`) | Deposit and withdraw test funds, start or stop the agent, swap manually, read the decision log |
+| **Journal** (`/dashboard/finance`) | Every deposit, withdrawal and swap for your wallet, plus a scorecard of the model's past predictions |
+| **Quant lab** (`/dashboard/quant`) | Run the Monte Carlo engine yourself for 1h–24h horizons: percentile fan chart, final-price histogram, percentile table |
+| **Ask Nexa** (press `/` anywhere in the dashboard) | Chat assistant with live prices, simulations and search over your own journal |
+
+The interface is available in English and Indonesian.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    U[User Wallet] -->|Register| ID[Agent Identity Contract<br/>1 wallet = 1 agent ID]
-    ID --> AG[Agent Signer Wallet]
-    U -->|Deposit / Withdraw| AG
-    AG -->|Swap BNB/USDT| PC[PancakeSwap V2 Router<br/>BSC Testnet]
-    MK[Binance Vision API<br/>Fear and Greed] --> ENG[Decision Engine]
-    QE[Python Quant Engine<br/>Monte Carlo GBM] --> ENG
-    ENG -->|Buy / Sell / Hold| AG
-    AG --> LOG[(Supabase<br/>Journal + Embeddings)]
-    PC -->|Tx Hash on BscScan| LOG
-    LOG --> DASH[Dashboard]
-    LOG --> RAG[RAG Chatbot<br/>Gemini]
-    U --> DASH
-    U --> RAG
+    U[User wallet] -->|Deposit / withdraw| AG[Agent signer wallet]
+    FE[Next.js frontend :3000] -->|/api/backend proxy| BE[Hono backend :3001]
+    BE --> EN[FastAPI engine :3002<br/>Monte Carlo + market data]
+    BE --> GM[Gemini 4 Hydrogen<br/>explanations + chat]
+    BE --> DB[(Supabase<br/>Postgres + pgvector)]
+    BE --> AG
+    AG -->|Swap| PC[PancakeSwap V2<br/>BSC testnet]
+    ID[NexaAgentIdentity<br/>soulbound ERC-721] -.-> AG
 ```
 
-## Decision Flow
+| Folder | Stack | Role |
+|---|---|---|
+| `frontend/` | Next.js 15, Tailwind, wagmi + RainbowKit, Recharts | UI, wallet connection, deposit signing |
+| `backend/` | Hono (TypeScript), viem, `@google/generative-ai`, Supabase | Signal, agent loop, PancakeSwap execution, journal, chat |
+| `engine/` | FastAPI, NumPy (Python 3.11) | Monte Carlo simulation and Binance market data |
+| `contracts/` | Foundry, Solidity 0.8.24, OpenZeppelin | `NexaAgentIdentity`, a soulbound agent identity NFT |
 
-```mermaid
-flowchart TD
-    A[Fetch market data] --> B[Run Monte Carlo simulation]
-    A --> C[Read Fear and Greed sentiment]
-    A --> D[Compute 24h momentum]
-    A --> E[Assess portfolio risk]
-    B --> F[Weighted score 35 / 25 / 20 / 20]
-    C --> F
-    D --> F
-    E --> F
-    F --> G{Score vs threshold}
-    G -->|Bullish| H[Swap USDT to BNB]
-    G -->|Bearish| I[Swap BNB to USDT]
-    G -->|Neutral| J[Hold]
-    H --> K[Record tx hash and log to Supabase]
-    I --> K
-    J --> K
-    K --> L[Embed record for RAG]
-```
+### Agent identity
 
-## RAG Pipeline
+[`NexaAgentIdentity.sol`](contracts/src/NexaAgentIdentity.sol) is a non-transferable ERC-721 that follows the ERC-8004 idea of a verifiable agent:
 
-```mermaid
-sequenceDiagram
-    participant User
-    participant Chatbot
-    participant Supabase
-    participant Gemini
-    User->>Chatbot: Ask about my activity
-    Chatbot->>Supabase: Embed query and run vector similarity search
-    Supabase-->>Chatbot: Relevant journal records
-    Chatbot->>Gemini: Question + retrieved context
-    Gemini-->>Chatbot: Grounded answer
-    Chatbot-->>User: Response
-```
+- Each owner can mint one identity with `register(uri, agentWallet)`.
+- The identity links the owner to an agent wallet and a metadata URI.
+- It's deployed on BSC testnet at the address above.
+
+The dashboard doesn't have a register button yet. Registration happens directly against the contract (for example through BscScan's *Write contract* tab).
+
+### AI models
+
+| Use | Model |
+|---|---|
+| Chat and trade explanations | `gemini-4-hydrogen` |
+| Fallback, in order | `gemini-3.8-flash`, `gemini-3.5-flash`, `gemini-3.1-flash-lite` |
+| Embeddings | `gemini-embedding-001` (768 dimensions) |
+
+- To override the model, set `GEMINI_MODEL` in `backend/.env`.
+- `gemini-4-neon`, `-carbon` and `-argon` need a paid Gemini API tier.
 
 ---
 
-## Tech Stack
+## Running locally
 
-- **Chain:** BNB Smart Chain (BSC Testnet, mainnet planned)
-- **Smart contract:** Agent identity contract (1 wallet = 1 agent ID)
-- **DEX:** PancakeSwap V2 Router
-- **Quant engine:** Python 3.12 (Geometric Brownian Motion, 3,000 paths)
-- **AI:** Google Gemini (reasoning and RAG chatbot)
-- **Data layer:** Supabase (Postgres + vector embeddings)
-- **Market data:** Binance Vision API, CoinGecko, Fear & Greed Index
-- **Wallets:** MetaMask, Rabby, Trust Wallet, Rainbow, WalletConnect
-
-## Current Status
-
-- Live on BSC Testnet with real on-chain swaps on BNB/USDT
-- Agent, agent identity contract, dashboard, Quant Lab, and RAG chatbot are functional
-- Next: extended testnet runs, strategy tuning, then mainnet deployment
-
-## Why Nexa
-
-- **Focused:** one pair (BNB/USDT), one clear strategy
-- **Multi-factor:** probability, sentiment, momentum, and risk are weighed together
-- **Verifiable:** every wallet has an agent ID, and every trade has a BscScan transaction hash
-- **Conversational:** users query their own on-chain history in plain language
-
----
-
-## Getting Started
-
-> Replace the commands and variable names below with your actual setup.
+You need Node 20+, Python 3.11, a Supabase project and a Gemini API key. [SETUP_GUIDE.md](SETUP_GUIDE.md) walks through each one.
 
 ```bash
-git clone https://github.com/<your-org>/<your-repo>.git
-cd <your-repo>
-npm install
+# 1. Database: in the Supabase SQL editor, run in this order
+#    backend/migrations/schema.sql
+#    backend/migrations/paper-trading.sql
+#    backend/migrations/semantic-search.sql
+
+# 2. Engine (:3002)
+cd engine
 cp .env.example .env
+pip install -r requirements.txt
+uvicorn main:app --port 3002
+
+# 3. Backend (:3001)
+cd backend
+cp .env.example .env        # set GOOGLE_GEMINI_API_KEY, SUPABASE_URL, SUPABASE_ANON_KEY, AGENT_PRIVATE_KEY
+npm install
+npm run dev
+
+# 4. Frontend (:3000)
+cd frontend
+cp .env.example .env.local  # set NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID
+npm install
 npm run dev
 ```
 
-Environment variables (see `.env.example`):
+The frontend reaches the backend through its own `/api/backend` proxy. In production, set `NEXA_BACKEND_URL` on the frontend server instead of exposing the backend publicly.
 
-```env
-NEXT_PUBLIC_SUPABASE_URL=
-NEXT_PUBLIC_SUPABASE_ANON_KEY=
-SUPABASE_SERVICE_ROLE_KEY=
-GEMINI_API_KEY=
-AGENT_SIGNER_PRIVATE_KEY=
-AGENT_IDENTITY_CONTRACT=0xD28C0817e9FD45cA99E1Ff154925c87a335e2F5a
-```
+> **Never commit real keys.** `.env` files are git-ignored. Use a testnet-only wallet for `AGENT_PRIVATE_KEY`.
 
-> **Never commit real keys.** Keep `.env` in `.gitignore`, and use a testnet-only wallet for the agent signer.
+## Status
 
-## Team
-
-Nexa Team
+- Running on BSC testnet with real PancakeSwap swaps between tBNB and tUSDT.
+- Working: signal, agent loop, journal, prediction grading, Quant lab and chat.
+- Not built yet: identity registration from the dashboard, and mainnet.
 
 ## Disclaimer
 
-Nexa is a hackathon project running on testnet. It is not financial advice.
+Nexa is a hackathon project on testnet. tBNB and tUSDT have no monetary value. Nothing here is financial advice.

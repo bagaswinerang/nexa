@@ -1,273 +1,176 @@
-# 🔑 Nexa — Environment Variables & External Integration Guide
+# Nexa — Panduan Setup
 
-Panduan lengkap semua yang perlu kamu setup agar Nexa jalan 100%.
-
----
-
-## 📊 Status Checklist
-
-| # | Item | Wajib? |
-|:--|:-----|:-------|
-| 1 | Google Gemini API Key | ✅ Wajib |
-| 2 | Supabase Project (URL + Anon Key) | ✅ Wajib |
-| 3 | Supabase Table Schema | ✅ Wajib |
-| 4 | Binance API Key | ❌ Opsional |
-| 5 | BSC Testnet RPC | ❌ Opsional (default ada) |
-| 6 | MetaMask + BSC Testnet | ✅ Wajib (untuk Web3) |
-| 7 | Foundry (forge) | ✅ Wajib (untuk deploy contracts) |
-| 8 | Deploy Smart Contracts | ✅ Wajib (untuk on-chain features) |
-| 9 | tBNB Faucet | ✅ Wajib (untuk deploy + test) |
+Semua yang perlu disiapkan agar Nexa jalan di lokal. Urutannya sudah disusun supaya tiap langkah bisa langsung dicoba.
 
 ---
 
-## 1️⃣ Google Gemini API Key
+## Checklist
 
-**Untuk:** AI chatbot di backend (Gemini 2.0 Flash + Function Calling)
+| # | Item | Wajib? | Dipakai untuk |
+|:--|:--|:--|:--|
+| 1 | Gemini API key | Wajib | Penjelasan keputusan, chat, embedding |
+| 2 | Project Supabase + migrasi | Wajib | Jurnal, prediksi, pencarian semantik |
+| 3 | Wallet agen (private key testnet) | Wajib untuk trading | Swap, setor, tarik |
+| 4 | WalletConnect project ID | Wajib untuk connect wallet | RainbowKit di frontend |
+| 5 | MetaMask + BSC testnet + tBNB | Wajib untuk mencoba | Setor dana ke agen |
+| 6 | Binance API key | Tidak perlu | Engine memakai endpoint publik |
+| 7 | Foundry | Hanya jika deploy ulang kontrak | Kontrak identitas sudah ter-deploy |
 
-**Cara dapat:**
-1. Buka https://aistudio.google.com/apikey
-2. Klik "Create API Key"
-3. Pilih project (atau buat baru)
-4. Copy API key
+---
 
-**Taruh di:** `backend/.env`
+## 1. Gemini API key
+
+1. Buka https://aistudio.google.com/apikey lalu klik **Create API key**.
+2. Taruh key-nya di `backend/.env`:
+
 ```env
-GOOGLE_GEMINI_API_KEY=AIzaSy...your-key-here
+GOOGLE_GEMINI_API_KEY=AIza...
+# Kosongkan untuk memakai urutan default
+GEMINI_MODEL=
 ```
 
-**Gratis?** Ya, free tier cukup untuk development (15 RPM, 1.5M tokens/day)
+**Urutan model default:**
+1. `gemini-4-hydrogen`
+2. `gemini-3.8-flash`
+3. `gemini-3.5-flash`
+4. `gemini-3.1-flash-lite`
+
+**Tentang tier API:**
+- `gemini-4-hydrogen` tersedia di tier gratis.
+- `gemini-4-neon`, `-carbon`, dan `-argon` butuh tier berbayar. Di tier gratis ketiganya mengembalikan `RESOURCE_EXHAUSTED`.
+- Embedding memakai `gemini-embedding-001`.
+
+**Cek model yang tersedia untuk key kamu:**
+
+```bash
+curl -s -H "x-goog-api-key: $GOOGLE_GEMINI_API_KEY" \
+  "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200"
+```
 
 ---
 
-## 2️⃣ Supabase Project
+## 2. Supabase
 
-**Untuk:** Database transaksi keuangan (CRUD cashflow harian)
+1. Buat project di https://supabase.com.
+2. Buka **Settings → API**, lalu salin **Project URL** dan **anon public key** ke `backend/.env`:
 
-**Cara setup:**
-1. Buka https://supabase.com → Sign up / Login
-2. Klik "New Project"
-3. Isi nama project (e.g. "nexa"), pilih region terdekat, buat password DB
-4. Tunggu project selesai provisioning (~1 menit)
-5. Pergi ke **Settings → API**:
-   - Copy **Project URL** → `SUPABASE_URL`
-   - Copy **anon public key** → `SUPABASE_ANON_KEY`
-
-**Taruh di:** `backend/.env`
 ```env
 SUPABASE_URL=https://xxxxx.supabase.co
-SUPABASE_ANON_KEY=eyJhbGci...your-anon-key
+SUPABASE_ANON_KEY=eyJhbGci...
 ```
 
-**Gratis?** Ya, free tier: 500MB database, 50K monthly active users
+3. Buka **SQL Editor** dan jalankan file berikut **sesuai urutan**:
+   1. `backend/migrations/schema.sql`: tabel `transactions` (jurnal).
+   2. `backend/migrations/paper-trading.sql`: tabel `paper_predictions` (rapor model).
+   3. `backend/migrations/semantic-search.sql`: ekstensi `vector`, kolom embedding, dan fungsi `match_user_history` untuk chat.
+
+Jika langkah 2 terlewat, halaman Journal akan menampilkan peringatan "Riwayat prediksi belum tersedia".
 
 ---
 
-## 3️⃣ Supabase Table Schema
+## 3. Wallet agen
 
-**Untuk:** Struktur tabel `transactions` di database
+Agen trading memakai wallet sendiri di backend, jadi trade tidak butuh popup wallet.
 
-**Cara setup:**
-1. Di Supabase Dashboard → **SQL Editor**
-2. Jalankan query ini:
+1. Buat wallet **baru khusus testnet**. Jangan pakai wallet yang berisi dana asli.
+2. Isi `backend/.env`:
 
-```sql
--- Tabel transaksi keuangan
-CREATE TABLE transactions (
-  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
-  user_address TEXT NOT NULL,
-  amount NUMERIC NOT NULL,
-  category TEXT NOT NULL,
-  note TEXT DEFAULT '',
-  is_income BOOLEAN NOT NULL DEFAULT false,
-  created_at TIMESTAMPTZ DEFAULT now()
-);
-
--- Index untuk query per user
-CREATE INDEX idx_transactions_user ON transactions(user_address);
-
--- Enable Row Level Security (opsional tapi recommended)
-ALTER TABLE transactions ENABLE ROW LEVEL SECURITY;
-
--- Policy: semua bisa read/write (untuk development)
-CREATE POLICY "Allow all operations" ON transactions
-  FOR ALL USING (true) WITH CHECK (true);
-```
-
-3. Klik "Run"
-
----
-
-## 4️⃣ Binance API Key (OPSIONAL)
-
-**Untuk:** Fetching market data dari Binance
-
-**Status:** **TIDAK WAJIB** — kode sudah pakai Binance **public API** yang tidak butuh key.
-Public endpoints (`/api/v3/klines`, `/api/v3/ticker/24hr`) gratis tanpa autentikasi.
-
-**Kapan butuh key?** Hanya kalau nanti mau akses:
-- Trading API (beli/jual)
-- Account data
-- WebSocket streams dengan rate limit tinggi
-
-**Kalau tetap mau setup:**
-1. Buka https://www.binance.com → API Management
-2. Create API key
-3. Taruh di `engine/.env`:
 ```env
-BINANCE_API_KEY=your-key
-BINANCE_SECRET_KEY=your-secret
+AGENT_PRIVATE_KEY=0x...
+AGENT_WALLET_ADDRESS=0x...
+BSC_RPC_URL=https://data-seed-prebsc-1-s1.binance.org:8545
+BSC_CHAIN_ID=97
+PANCAKESWAP_ROUTER=0xD99D1c33F9fC3444f8101754aBC46c52416550D1
+WBNB_ADDRESS=0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd
+USDT_ADDRESS=0x337610d27c682E347C9cD60BD4b3b107C9d34dDd
 ```
+
+3. Isi wallet agen dengan tBNB, bisa dari faucet (langkah 5) atau lewat tombol **Setor** di halaman Live agent.
+4. Untuk mendapat tUSDT, tekan **Beli** di halaman Live agent. Tombol ini menukar tBNB milik agen menjadi tUSDT.
+
+Jika `AGENT_PRIVATE_KEY` kosong, halaman Live agent menampilkan peringatan dan tombol trading dinonaktifkan.
 
 ---
 
-## 5️⃣ BSC Testnet RPC
+## 4. WalletConnect project ID
 
-**Untuk:** Koneksi frontend ke BSC Testnet blockchain
+1. Buat project di https://cloud.reown.com (dulu bernama WalletConnect Cloud).
+2. Salin Project ID ke `frontend/.env.local`:
 
-**Status:** Default sudah ada — pakai public RPC Binance:
-```
-https://data-seed-prebsc-1-s1.binance.org:8545
-```
-
-**Kalau mau RPC yang lebih stabil/cepat (opsional):**
-- https://chainlist.org/chain/97 → pilih RPC lain
-- Atau pakai Alchemy/QuickNode BSC Testnet (gratis)
-
-**Taruh di:** `frontend/.env.local`
 ```env
-NEXT_PUBLIC_BSC_TESTNET_RPC=https://data-seed-prebsc-1-s1.binance.org:8545
+NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID=...
 ```
 
 ---
 
-## 6️⃣ MetaMask + BSC Testnet
+## 5. MetaMask, BSC testnet, dan tBNB
 
-**Untuk:** Connect wallet di frontend, sign transaksi on-chain
+1. Install MetaMask, lalu tambahkan BSC testnet lewat https://chainlist.org/chain/97, atau isi manual:
 
-**Cara setup:**
-1. Install MetaMask extension: https://metamask.io
-2. Buat wallet (atau import existing)
-3. Tambahkan BSC Testnet network:
-   - Network Name: `BSC Testnet`
-   - RPC URL: `https://data-seed-prebsc-1-s1.binance.org:8545`
-   - Chain ID: `97`
-   - Currency Symbol: `tBNB`
-   - Block Explorer: `https://testnet.bscscan.com`
+   | Field | Nilai |
+   |:--|:--|
+   | RPC | `https://data-seed-prebsc-1-s1.binance.org:8545` |
+   | Chain ID | `97` |
+   | Simbol | `tBNB` |
+   | Explorer | `https://testnet.bscscan.com` |
 
-**Atau cara cepat:** Buka https://chainlist.org/chain/97 → klik "Add to MetaMask"
+2. Ambil tBNB gratis di https://www.bnbchain.org/en/testnet-faucet.
 
 ---
 
-## 7️⃣ tBNB Faucet (Testnet BNB)
+## 6. Binance (tidak perlu)
 
-**Untuk:** Gas fee saat deploy contracts dan test transaksi on-chain
-
-**Cara dapat tBNB gratis:**
-1. Buka https://www.bnbchain.org/en/testnet-faucet
-2. Paste alamat MetaMask kamu
-3. Klik "Give me BNB" → dapat 0.1-0.5 tBNB
-
-**Alternatif faucet:**
-- https://testnet.binance.org/faucet-smart
+Engine memakai endpoint publik Binance (`/api/v3/klines`, `/api/v3/ticker/24hr`) dengan fallback ke `data-api.binance.vision` untuk jaringan yang memblokir `api.binance.com`. `BINANCE_API_KEY` di `engine/.env` boleh dikosongkan.
 
 ---
 
-## 8️⃣ Foundry (forge) — Deploy Smart Contracts
+## 7. Kontrak identitas agen (opsional)
 
-**Untuk:** Compile & deploy NexaIdentity + NexaJournal ke BSC Testnet
+`NexaAgentIdentity` sudah ter-deploy di BSC testnet pada `0xD28C0817e9FD45cA99E1Ff154925c87a335e2F5a`. Deploy ulang hanya perlu jika kontraknya diubah.
 
-**Install Foundry:**
 ```bash
-# Windows (via scoop)
-scoop install foundry
-
-# Atau via curl (Git Bash / WSL)
-curl -L https://foundry.paradigm.xyz | bash
-foundryup
-```
-
-**Install dependencies & deploy:**
-```bash
+# Install Foundry: https://book.getfoundry.sh/getting-started/installation
 cd contracts
+git submodule update --init --recursive   # forge-std + openzeppelin-contracts
+cp .env.example .env                      # isi PRIVATE_KEY (tanpa 0x) dan BSC_TESTNET_RPC
+source .env
 
-# Install forge-std (testing library)
-forge install foundry-rs/forge-std --no-commit
+forge build
+forge script script/DeployAgentIdentity.s.sol:DeployAgentIdentity \
+  --rpc-url bsc_testnet --broadcast
 
-# Run tests
-forge test -vvv
-
-# Deploy ke BSC Testnet
-forge script script/Deploy.s.sol:DeployNexa \
-  --rpc-url https://data-seed-prebsc-1-s1.binance.org:8545 \
-  --private-key YOUR_METAMASK_PRIVATE_KEY \
-  --broadcast
+# Opsional: verifikasi di BscScan (butuh BSCSCAN_API_KEY)
+forge verify-contract <ADDRESS> src/NexaAgentIdentity.sol:NexaAgentIdentity --chain 97
 ```
 
-**PENTING:** Jangan pernah commit private key! Gunakan `--private-key` flag atau env var `PRIVATE_KEY`.
+Simpan alamat hasil deploy di `frontend/.env.local` sebagai `NEXT_PUBLIC_NEXA_IDENTITY_ADDRESS`.
 
-**Setelah deploy**, copy contract addresses dan taruh di:
-```env
-# frontend/.env.local
-NEXT_PUBLIC_NEXA_IDENTITY_ADDRESS=0x...deployed-address
-NEXT_PUBLIC_NEXA_JOURNAL_ADDRESS=0x...deployed-address
-```
+Untuk mendaftarkan agen, panggil `register(uri, agentWallet)` dari tab **Write contract** di BscScan. Dashboard belum punya tombol registrasi.
 
 ---
 
-## 📋 Ringkasan Semua ENV Files
+## Ringkasan file env
 
-### `backend/.env` (2 wajib, 1 opsional)
-```env
-# [WAJIB] Google Gemini AI
-GOOGLE_GEMINI_API_KEY=
+| File | Wajib diisi | Opsional |
+|:--|:--|:--|
+| `backend/.env` | `GOOGLE_GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `AGENT_PRIVATE_KEY`, `AGENT_WALLET_ADDRESS` | `GEMINI_MODEL`, `PYTHON_ENGINE_URL` (default `http://localhost:3002`), `ALLOWED_ORIGINS` |
+| `frontend/.env.local` | `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID` | `NEXT_PUBLIC_NEXA_IDENTITY_ADDRESS`, `NEXA_BACKEND_URL` (production) |
+| `engine/.env` | — | `BINANCE_API_KEY`, `BINANCE_SECRET_KEY`, `CORS_ORIGINS` |
+| `contracts/.env` | `PRIVATE_KEY` (hanya untuk deploy) | `BSCSCAN_API_KEY` |
 
-# [WAJIB] Supabase Database
-SUPABASE_URL=
-SUPABASE_ANON_KEY=
-
-# [OPSIONAL] Python engine URL (default sudah benar)
-PYTHON_ENGINE_URL=http://localhost:3002
-```
-
-### `engine/.env` (semua opsional)
-```env
-# [OPSIONAL] Binance API - tidak dibutuhkan untuk public endpoints
-BINANCE_API_KEY=
-BINANCE_SECRET_KEY=
-```
-
-### `frontend/.env.local` (2 opsional, 2 setelah deploy)
-```env
-# [OPSIONAL] Backend URL (default sudah benar)
-NEXT_PUBLIC_BACKEND_URL=http://localhost:3001
-
-# [OPSIONAL] BSC Testnet RPC (default sudah benar)
-NEXT_PUBLIC_BSC_TESTNET_RPC=https://data-seed-prebsc-1-s1.binance.org:8545
-
-# [ISI SETELAH DEPLOY CONTRACTS]
-NEXT_PUBLIC_NEXA_IDENTITY_ADDRESS=
-NEXT_PUBLIC_NEXA_JOURNAL_ADDRESS=
-```
+Semua file `.env` sudah di-ignore oleh git. **Jangan pernah commit private key.**
 
 ---
 
-## 🚦 Urutan Setup yang Recommended
+## Urutan yang disarankan
 
 ```
-Step 1: Dapatkan Gemini API Key          → 2 menit
-Step 2: Buat Supabase project + tabel    → 5 menit
-Step 3: Isi backend/.env                 → 1 menit
-Step 4: Jalankan Engine + Backend + Frontend → langsung jalan!
-
---- Ini sudah cukup untuk fitur: Chat AI, Monte Carlo, Finance tracking ---
-
-Step 5: Install MetaMask + BSC Testnet   → 3 menit
-Step 6: Dapatkan tBNB dari faucet        → 2 menit
-Step 7: Install Foundry                  → 3 menit
-Step 8: Deploy contracts                 → 2 menit
-Step 9: Isi contract addresses di frontend → 1 menit
-
---- Sekarang fitur on-chain (journal blockchain) juga aktif ---
+1. Gemini API key                     → 2 menit
+2. Supabase + 3 file migrasi          → 5 menit
+3. Isi backend/.env + frontend/.env.local
+4. Jalankan engine, backend, frontend (lihat README)
+   → Overview, Quant lab, dan Ask Nexa sudah jalan
+5. MetaMask + BSC testnet + tBNB      → 5 menit
+6. Wallet agen + isi tBNB
+   → Live agent dan Journal jalan penuh
 ```
-
-**Total waktu setup: ~20 menit**
