@@ -31,12 +31,9 @@ export const env = {
     process.env.NEXT_PUBLIC_BSC_TESTNET_RPC ||
     "https://data-seed-prebsc-1-s1.binance.org:8545",
 
-  // Smart Contract Addresses (Set after deployment)
+  // NexaAgentIdentity on BSC testnet. Defaults to the deployed contract.
   NEXA_IDENTITY_ADDRESS: (process.env.NEXT_PUBLIC_NEXA_IDENTITY_ADDRESS ||
-    "0x0000000000000000000000000000000000000000") as `0x${string}`,
-
-  NEXA_JOURNAL_ADDRESS: (process.env.NEXT_PUBLIC_NEXA_JOURNAL_ADDRESS ||
-    "0x0000000000000000000000000000000000000000") as `0x${string}`,
+    "0xD28C0817e9FD45cA99E1Ff154925c87a335e2F5a") as `0x${string}`,
 
   // Optional Default Dev Wallet for preview mode
   DEFAULT_DEV_WALLET:

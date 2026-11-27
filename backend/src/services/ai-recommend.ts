@@ -242,28 +242,29 @@ function determineAction(input: {
   );
 
   // ── Alpha threshold decision ─────────────────────────────────────────
-  // Portfolio convention: BNB is capital (with a gas reserve); USDT is the
-  // intraday position. BUY acquires USDT with BNB, SELL converts USDT to BNB.
-  if (input.alpha >= ALPHA.ENTRY_THRESHOLD) {
+  // Portfolio convention: USDT is capital; BNB is the position.
+  // Bullish alpha -> BUY BNB with USDT. Bearish alpha -> SELL BNB for USDT,
+  // never touching the BNB gas reserve. `amount` is in USDT terms.
+  if (input.alpha >= ALPHA.ENTRY_THRESHOLD && input.balances.usdt_balance > 0) {
+    return {
+      action: "BUY",
+      confidence,
+      amount: input.balances.usdt_balance * sizePct,
+    };
+  }
+
+  if (input.alpha <= -ALPHA.ENTRY_THRESHOLD) {
     const tradableBnb = Math.max(
       0,
       input.balances.bnb_balance - Number(TRADE_GAS_RESERVE_BNB),
     );
     if (tradableBnb > 0) {
       return {
-        action: "BUY",
+        action: "SELL",
         confidence,
         amount: tradableBnb * input.price * sizePct,
       };
     }
-  }
-
-  if (input.alpha <= -ALPHA.ENTRY_THRESHOLD && input.balances.usdt_balance > 0) {
-    return {
-      action: "SELL",
-      confidence,
-      amount: input.balances.usdt_balance * sizePct,
-    };
   }
 
   return { action: "HOLD", confidence, amount: 0 };
@@ -272,8 +273,8 @@ function determineAction(input: {
 // ── Summary & reasoning helpers ────────────────────────────────────────
 
 function actionLabel(action: "BUY" | "SELL" | "HOLD"): string {
-  if (action === "BUY") return "BUY USDT (BNB ke USDT)";
-  if (action === "SELL") return "SELL USDT (USDT ke BNB)";
+  if (action === "BUY") return "BUY BNB (USDT ke BNB)";
+  if (action === "SELL") return "SELL BNB (BNB ke USDT)";
   return "HOLD";
 }
 
@@ -319,9 +320,9 @@ function buildRiskWarning(
   if (Math.abs(market.price_change_pct_24h) >= 5)
     warnings.push("Volatilitas BNB/USDT 24 jam sedang tinggi.");
   if (bnbBalance <= Number(MARKET_DECISION_FACTORS.TRADE_GAS_RESERVE_BNB))
-    warnings.push("Saldo tBNB hanya cukup untuk cadangan gas; BUY USDT tidak dapat dieksekusi.");
+    warnings.push("Saldo tBNB hanya cukup untuk cadangan gas; SELL BNB tidak dapat dieksekusi.");
   if (usdtBalance <= 0)
-    warnings.push("Saldo tUSDT agent kosong; SELL ke BNB tidak dapat dieksekusi.");
+    warnings.push("Saldo tUSDT agent kosong; BUY BNB tidak dapat dieksekusi.");
   warnings.push("Harga berasal dari Binance, sementara swap memakai saldo tBNB/tUSDT on-chain. Bukan nasihat keuangan (DYOR).");
   return warnings.join(" ");
 }

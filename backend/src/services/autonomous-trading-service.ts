@@ -39,11 +39,13 @@ export type AutoTradeStatus = {
   pause_reason?: string;
   last_recommendation?: TradeRecommendation;
   last_trade?: LiveTradeResponse;
-  /** USDT position opened by BUY (BNB -> USDT). */
+  /** BNB position opened by BUY (USDT -> BNB). */
   current_position?: {
     action: "BUY";
     entered_at: string;
     amount_usdt: number;
+    /** tBNB received by the opening BUY(s); sold in full by the 24h guard. */
+    amount_bnb: number;
   };
   recent_decisions: AutonomousDecision[];
 };
@@ -71,7 +73,7 @@ async function runCycle(session: AutoTradeSession) {
     );
 
     // ─── 24-Hour Intraday Guard ─────────────────────────────────
-    // If a USDT position has been held >= 24h, force close back to BNB.
+    // If a BNB position has been held >= 24h, force close it back to USDT.
     if (session.status.current_position) {
       const holdDurationMs =
         Date.now() - Date.parse(session.status.current_position.entered_at);
@@ -80,10 +82,11 @@ async function runCycle(session: AutoTradeSession) {
       if (holdDurationMs >= maxHoldMs) {
         const holdHours = Math.floor(holdDurationMs / 3600000);
         recommendation.action = "SELL";
-        // Use the live USDT balance so the guard closes the whole position.
-        recommendation.amount_usdt = recommendation.agent_balances.tUSDT;
-        recommendation.summary = `Batas Intraday 24 Jam Tercapai (${holdHours}h). Menutup posisi kembali ke BNB.`;
-        recommendation.reasoning = `[Intraday 24h Guard] Posisi USDT telah terbuka selama ${holdHours} jam (melewati batas harian). Agent otomatis menukar seluruh USDT kembali ke BNB.`;
+        // Sell exactly the BNB the position bought, valued at the current price.
+        recommendation.amount_usdt =
+          session.status.current_position.amount_bnb * recommendation.current_price;
+        recommendation.summary = `Batas Intraday 24 Jam Tercapai (${holdHours}h). Menutup posisi BNB kembali ke USDT.`;
+        recommendation.reasoning = `[Intraday 24h Guard] Posisi BNB telah terbuka selama ${holdHours} jam (melewati batas harian). Agent otomatis menjual BNB hasil posisi kembali ke USDT.`;
       }
     }
 
@@ -124,13 +127,16 @@ async function runCycle(session: AutoTradeSession) {
           session.status.current_position = {
             action: "BUY",
             // An additional BUY must not reset the 24-hour deadline of an
-            // already open USDT position.
+            // already open BNB position.
             entered_at:
               session.status.current_position?.entered_at ??
               new Date().toISOString(),
             amount_usdt:
               (session.status.current_position?.amount_usdt ?? 0) +
               recommendation.amount_usdt,
+            amount_bnb:
+              (session.status.current_position?.amount_bnb ?? 0) +
+              trade.amountOut,
           };
         } else if (recommendation.action === "SELL") {
           session.status.current_position = undefined;

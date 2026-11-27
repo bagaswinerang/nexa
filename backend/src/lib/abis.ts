@@ -51,7 +51,7 @@ export const PANCAKE_ROUTER_ABI = [
     ],
     outputs: [{ name: "amounts", type: "uint256[]" }],
   },
-  // USDT -> BNB (SELL: closes the USDT position)
+  // USDT -> BNB (BUY: opens or adds to the BNB position)
   {
     type: "function",
     name: "swapExactTokensForETH",
@@ -65,7 +65,7 @@ export const PANCAKE_ROUTER_ABI = [
     ],
     outputs: [{ name: "amounts", type: "uint256[]" }],
   },
-  // BNB -> USDT (BUY: opens the USDT position)
+  // BNB -> USDT (SELL: reduces or closes the BNB position)
   {
     type: "function",
     name: "swapExactETHForTokens",

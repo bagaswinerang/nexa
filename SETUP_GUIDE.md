@@ -85,8 +85,10 @@ WBNB_ADDRESS=0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd
 USDT_ADDRESS=0x337610d27c682E347C9cD60BD4b3b107C9d34dDd
 ```
 
-3. Isi wallet agen dengan tBNB, bisa dari faucet (langkah 5) atau lewat tombol **Setor** di halaman Live agent.
-4. Untuk mendapat tUSDT, tekan **Beli** di halaman Live agent. Tombol ini menukar tBNB milik agen menjadi tUSDT.
+3. Isi wallet agen dengan sedikit tBNB untuk gas (faucet, langkah 5) dan tUSDT sebagai modal beli, lewat tombol **Setor** di halaman Live agent.
+4. Belum punya tUSDT? Pilih **Jual BNB** di panel Swap manual. Agen akan menukar sebagian tBNB-nya menjadi tUSDT.
+
+Konvensinya: tUSDT adalah modal, tBNB adalah posisi. BUY = beli BNB dengan tUSDT, SELL = jual BNB ke tUSDT.
 
 Jika `AGENT_PRIVATE_KEY` kosong, halaman Live agent menampilkan peringatan dan tombol trading dinonaktifkan.
 
@@ -145,7 +147,7 @@ forge verify-contract <ADDRESS> src/NexaAgentIdentity.sol:NexaAgentIdentity --ch
 
 Simpan alamat hasil deploy di `frontend/.env.local` sebagai `NEXT_PUBLIC_NEXA_IDENTITY_ADDRESS`.
 
-Untuk mendaftarkan agen, panggil `register(uri, agentWallet)` dari tab **Write contract** di BscScan. Dashboard belum punya tombol registrasi.
+Untuk mendaftarkan agen, buka halaman Live agent lalu tekan **Daftarkan identitas agen** di panel Identitas on-chain. Alternatifnya, panggil `register(uri, agentWallet)` dari tab **Write contract** di BscScan.
 
 ---
 

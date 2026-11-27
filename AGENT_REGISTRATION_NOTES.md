@@ -27,35 +27,29 @@ Status identitas on-chain Nexa Agent di BNB Chain, dan apa yang masih perlu dike
 
 ---
 
-## 2. Cara mendaftarkan agen sekarang
+## 2. Cara mendaftarkan agen
 
-Dashboard belum punya tombol registrasi, jadi pendaftaran dilakukan langsung ke kontrak.
+**Dari dashboard (disarankan):**
+1. Hubungkan wallet di BSC testnet (chain 97) yang punya sedikit tBNB untuk gas.
+2. Buka halaman **Live agent**, lalu tekan **Daftarkan identitas agen** di panel *Identitas on-chain*.
+3. Konfirmasi di wallet. Setelah blok terkonfirmasi, panel menampilkan `#agentId`, wallet agen, dan link ke NFT-nya di BscScan.
 
-1. Siapkan metadata agen sebagai JSON di IPFS atau URL HTTPS statis. Contoh:
+**Yang dikirim ke kontrak:** `register(uri, agentWallet)`.
+- `agentWallet` = signer agen dari backend.
+- `uri` = metadata JSON sebagai `data:application/json;base64,...`, berisi nama, deskripsi strategi, pair, venue, owner, dan wallet agen.
 
-```json
-{
-  "name": "Nexa Quant Agent",
-  "description": "BNB/USDT agent on BSC testnet. Deterministic 7-factor signal; Gemini explains, never decides.",
-  "strategy": "quant-v3",
-  "pair": "BNB/USDT",
-  "venue": "PancakeSwap V2",
-  "agent_wallet": "0x...",
-  "identity_contract": "0xD28C0817e9FD45cA99E1Ff154925c87a335e2F5a"
-}
-```
+Metadata ini tersimpan langsung di kontrak, jadi tidak perlu IPFS. Kodenya ada di [`frontend/src/hooks/use-nexa-contract.ts`](frontend/src/hooks/use-nexa-contract.ts).
 
-2. Buka kontraknya di BscScan testnet, masuk ke **Write contract**, lalu **Connect to Web3** dengan wallet owner.
-3. Panggil `register(uri, wallet)`. Isi `uri` dengan link metadata dan `wallet` dengan alamat wallet signer agen. Jika diisi `0x0`, wallet default-nya `msg.sender`.
-4. Cek hasilnya lewat `agentOf(owner)` dan `agentInfo(agentId)`.
+**Lewat BscScan (alternatif):** buka kontrak, masuk ke **Write contract**, lalu **Connect to Web3** dan panggil `register(uri, wallet)`. Cek hasilnya dengan `agentOf(owner)` dan `agentInfo(agentId)`.
+
+Per pengecekan terakhir, `totalAgents()` masih `0`.
 
 ---
 
 ## 3. Yang belum dikerjakan
 
-- **Tombol registrasi di dashboard.** Hook [`frontend/src/hooks/use-nexa-contract.ts`](frontend/src/hooks/use-nexa-contract.ts) dan `NEXT_PUBLIC_NEXA_IDENTITY_ADDRESS` sudah ada, tapi belum dipakai di halaman mana pun. Perlu dicek dulu apakah ABI di `frontend/src/lib/contracts.ts` sudah cocok dengan `NexaAgentIdentity` sebelum dipakai.
-- **Menampilkan identitas di UI.** Misalnya `agentId` dan link ke NFT-nya di halaman Live agent.
-- **Kontrak jurnal on-chain.** Belum ada. Jurnal saat ini disimpan di Supabase, dan setiap swap atau setoran on-chain tetap punya hash BscScan sebagai bukti.
+- **Mengubah URI atau wallet dari dashboard.** `setAgentURI` dan `setAgentWallet` sudah ada di ABI, tapi belum ada tombolnya.
+- **Kontrak jurnal on-chain.** Belum ada. Jurnal disimpan di Supabase, dan setiap swap atau setoran on-chain tetap punya hash BscScan sebagai bukti.
 - **Mainnet.** Ganti `BSC_CHAIN_ID=56`, RPC, router, dan alamat token, lalu deploy ulang kontraknya.
 
 ---
@@ -70,7 +64,7 @@ BSC_CHAIN_ID=97                # 97 testnet / 56 mainnet
 BSC_RPC_URL=https://data-seed-prebsc-1-s1.binance.org:8545
 
 # frontend/.env.local
-NEXT_PUBLIC_NEXA_IDENTITY_ADDRESS=0xD28C0817e9FD45cA99E1Ff154925c87a335e2F5a
+NEXT_PUBLIC_NEXA_IDENTITY_ADDRESS=0xD28C0817e9FD45cA99E1Ff154925c87a335e2F5a   # juga default-nya jika dikosongkan
 
 # contracts/.env (hanya untuk deploy)
 PRIVATE_KEY=                   # tanpa 0x

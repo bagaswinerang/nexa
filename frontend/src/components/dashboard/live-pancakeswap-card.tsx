@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowDownToLine, ArrowUpFromLine, Check, Copy, ExternalLink, Loader2, Play, RefreshCw, Square } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, BadgeCheck, Check, Copy, ExternalLink, Loader2, Play, RefreshCw, Square } from "lucide-react";
 import { useAccount, usePublicClient, useSendTransaction, useWriteContract } from "wagmi";
 import { parseEther, parseUnits, type Address } from "viem";
 import {
@@ -40,6 +40,7 @@ import {
   type Tone,
 } from "@/components/ui/kit";
 import { cleanLedgerNote, isTxHash } from "@/lib/ledger";
+import { useAgentIdentity } from "@/hooks/use-nexa-contract";
 import { cn } from "@/lib/utils";
 
 const USDT_TESTNET_ADDRESS = "0x337610d27c682E347C9cD60BD4b3b107C9d34dDd" as Address;
@@ -94,7 +95,12 @@ export default function LivePancakeSwapCard({ userAddress }: { userAddress: stri
     state: "idle",
   });
   const [copied, setCopied] = useState(false);
-  const [amountUsdt, setAmountUsdt] = useState(String(TRADING_UI_CONFIG.SWAP.DEFAULT_INPUT_USDT));
+  const [swapSide, setSwapSide] = useState<"BUY" | "SELL">("BUY");
+  const [swapAmounts, setSwapAmounts] = useState({
+    BUY: String(TRADING_UI_CONFIG.SWAP.DEFAULT_INPUT_USDT),
+    SELL: "0.001",
+  });
+  const identity = useAgentIdentity();
   const [paperPredictions, setPaperPredictions] = useState<PaperPrediction[]>([]);
   const [tradeJournal, setTradeJournal] = useState<Transaction[]>([]);
   const [historyError, setHistoryError] = useState(false);
@@ -115,8 +121,8 @@ export default function LivePancakeSwapCard({ userAddress }: { userAddress: stri
   const [confirmStart, setConfirmStart] = useState(false);
   const [depositOpen, setDepositOpen] = useState(false);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
-  const [depositToken, setDepositToken] = useState<Token>("BNB");
-  const [depositAmount, setDepositAmount] = useState(String(TRADING_UI_CONFIG.DEPOSIT.DEFAULT_BNB));
+  const [depositToken, setDepositToken] = useState<Token>("USDT");
+  const [depositAmount, setDepositAmount] = useState(String(TRADING_UI_CONFIG.DEPOSIT.DEFAULT_USDT));
   const [withdrawToken, setWithdrawToken] = useState<Token>("USDT");
   const [withdrawAmount, setWithdrawAmount] = useState(String(TRADING_UI_CONFIG.WITHDRAW.DEFAULT_USDT));
   const [isSigning, setIsSigning] = useState(false);
@@ -335,7 +341,7 @@ export default function LivePancakeSwapCard({ userAddress }: { userAddress: stri
 
   const handleManualSwap = async (action: "BUY" | "SELL") => {
     if (!userAddress) return needWallet();
-    const amount = Number(amountUsdt);
+    const amount = Number(swapAmounts[action]);
     if (!amount || amount <= 0) return;
     setSwapping(action);
     setNotice(null);
@@ -568,8 +574,8 @@ export default function LivePancakeSwapCard({ userAddress }: { userAddress: stri
 
       {/* Balances */}
       <div className="panel grid divide-y divide-line sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x [&>*]:px-4 [&>*]:py-4">
-        <Stat label={tr("Agent tBNB", "tBNB agen")} value={balances ? fmtNum(balances.bnb_balance, 4) : "—"} unit="tBNB" hint={tr("capital + gas", "modal + gas")} />
-        <Stat label={tr("Agent tUSDT", "tUSDT agen")} value={balances ? fmtNum(balances.usdt_balance, 4) : "—"} unit="tUSDT" hint={tr("open position", "posisi terbuka")} />
+        <Stat label={tr("Agent tBNB", "tBNB agen")} value={balances ? fmtNum(balances.bnb_balance, 4) : "—"} unit="tBNB" hint={tr("position + gas", "posisi + gas")} />
+        <Stat label={tr("Agent tUSDT", "tUSDT agen")} value={balances ? fmtNum(balances.usdt_balance, 4) : "—"} unit="tUSDT" hint={tr("buying capital", "modal beli")} />
         <div className="min-w-0">
           <div className="label">{tr("Agent signer", "Signer agen")}</div>
           {balances?.wallet_address ? (
@@ -699,51 +705,156 @@ export default function LivePancakeSwapCard({ userAddress }: { userAddress: stri
           </div>
         </Panel>
 
-        {/* Manual trade */}
-        <Panel title={tr("Manual swap", "Swap manual")} meta="PancakeSwap V2">
-          <Field
-            label={tr("Size", "Ukuran")}
-            htmlFor="swap-size"
-            hint={tr(
-              "Buy swaps tBNB → tUSDT. Sell swaps tUSDT → tBNB. Swapping by hand stops the agent.",
-              "Beli menukar tBNB → tUSDT. Jual menukar tUSDT → tBNB. Swap manual akan menghentikan agen.",
-            )}
-          >
-            <div className="relative">
-              <input
-                id="swap-size"
-                type="number"
-                inputMode="decimal"
-                min="0"
-                step="any"
-                value={amountUsdt}
-                onChange={(e) => setAmountUsdt(e.target.value)}
-                className="field num pr-16"
-              />
-              <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-ink-3">tUSDT</span>
+        <div className="space-y-6">
+          {/* Manual trade */}
+          <Panel title={tr("Manual swap", "Swap manual")} meta="PancakeSwap V2">
+            <Segmented<"BUY" | "SELL">
+              label={tr("Side", "Arah")}
+              value={swapSide}
+              onChange={setSwapSide}
+              options={[
+                { value: "BUY", label: tr("Buy BNB", "Beli BNB") },
+                { value: "SELL", label: tr("Sell BNB", "Jual BNB") },
+              ]}
+            />
+            <div className="mt-4">
+              <Field
+                label={swapSide === "BUY" ? tr("Spend", "Bayar") : tr("Sell", "Jual")}
+                htmlFor="swap-size"
+                hint={
+                  <>
+                    {balances && (
+                      <button
+                        type="button"
+                        className="mr-1 underline decoration-line-strong underline-offset-2 hover:text-ink"
+                        onClick={() =>
+                          setSwapAmounts((prev) => ({
+                            ...prev,
+                            [swapSide]:
+                              swapSide === "BUY"
+                                ? String(Math.floor(balances.usdt_balance * 1e4) / 1e4)
+                                : String(Math.max(0, Math.floor((balances.bnb_balance - Number(GUARD.GAS_RESERVE_BNB)) * 1e4) / 1e4)),
+                          }))
+                        }
+                      >
+                        {tr("Max", "Maks")}
+                      </button>
+                    )}
+                    {swapSide === "BUY"
+                      ? tr("tUSDT → tBNB.", "tUSDT → tBNB.")
+                      : tr(`tBNB → tUSDT, keeping ${GUARD.GAS_RESERVE_BNB} tBNB for gas.`, `tBNB → tUSDT, menyisakan ${GUARD.GAS_RESERVE_BNB} tBNB untuk gas.`)}{" "}
+                    {tr("Swapping by hand stops the agent.", "Swap manual akan menghentikan agen.")}
+                  </>
+                }
+              >
+                <div className="relative">
+                  <input
+                    id="swap-size"
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    value={swapAmounts[swapSide]}
+                    onChange={(e) => setSwapAmounts((prev) => ({ ...prev, [swapSide]: e.target.value }))}
+                    className="field num pr-16"
+                  />
+                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-ink-3">
+                    {swapSide === "BUY" ? "tUSDT" : "tBNB"}
+                  </span>
+                </div>
+              </Field>
             </div>
-          </Field>
-          <div className="mt-4 grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => void handleManualSwap("BUY")}
-              disabled={swapping !== null || !configured || !Number(amountUsdt)}
-              className="btn-buy"
+              onClick={() => void handleManualSwap(swapSide)}
+              disabled={swapping !== null || !configured || !Number(swapAmounts[swapSide])}
+              className={cn("mt-4 w-full", swapSide === "BUY" ? "btn-buy" : "btn-sell")}
             >
-              {swapping === "BUY" && <Loader2 className="h-4 w-4 animate-spin" />}
-              {tr("Buy", "Beli")}
+              {swapping !== null && <Loader2 className="h-4 w-4 animate-spin" />}
+              {swapSide === "BUY" ? tr("Buy BNB", "Beli BNB") : tr("Sell BNB", "Jual BNB")}
             </button>
-            <button
-              type="button"
-              onClick={() => void handleManualSwap("SELL")}
-              disabled={swapping !== null || !configured || !Number(amountUsdt)}
-              className="btn-sell"
-            >
-              {swapping === "SELL" && <Loader2 className="h-4 w-4 animate-spin" />}
-              {tr("Sell", "Jual")}
-            </button>
-          </div>
-        </Panel>
+          </Panel>
+
+          {/* On-chain identity */}
+          <Panel
+            title={tr("On-chain identity", "Identitas on-chain")}
+            meta="NexaAgentIdentity"
+            actions={
+              <a
+                href={`https://testnet.bscscan.com/address/${identity.contractAddress}`}
+                target="_blank"
+                rel="noreferrer"
+                className="icon-btn"
+                aria-label={tr("Contract on BscScan", "Kontrak di BscScan")}
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            }
+          >
+            {!isConnected ? (
+              <p className="text-sm text-ink-3">
+                {tr("Connect a wallet to see or register its agent identity.", "Hubungkan wallet untuk melihat atau mendaftarkan identitas agennya.")}
+              </p>
+            ) : identity.isLoading ? (
+              <div className="h-12 animate-pulse rounded bg-raised/60" />
+            ) : identity.agentId !== null ? (
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <BadgeCheck className="h-4 w-4 text-up" />
+                  <span className="text-sm text-ink">
+                    {tr("Registered as agent", "Terdaftar sebagai agen")} <span className="num font-medium">#{identity.agentId.toString()}</span>
+                  </span>
+                </div>
+                {identity.agentWallet && (
+                  <div className="text-xs text-ink-3">
+                    {tr("Agent wallet", "Wallet agen")}{" "}
+                    <span className="font-mono text-ink-2">{shortHash(identity.agentWallet, 8, 6)}</span>
+                  </div>
+                )}
+                <a
+                  href={`https://testnet.bscscan.com/token/${identity.contractAddress}?a=${identity.agentId.toString()}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs text-ink-2 hover:text-ink"
+                >
+                  {tr("View identity NFT", "Lihat NFT identitas")} <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <p className="text-sm text-ink-2">
+                  {tr(
+                    "Mint a non-transferable identity that links your wallet to this agent's signer. One per wallet; you pay a little test gas.",
+                    "Cetak identitas yang tidak bisa dipindahtangankan, menghubungkan wallet Anda dengan signer agen ini. Satu per wallet; Anda membayar sedikit gas testnet.",
+                  )}
+                </p>
+                <button
+                  type="button"
+                  className="btn-secondary w-full"
+                  disabled={!balances?.wallet_address || identity.isSigning || identity.isConfirming}
+                  onClick={() => balances?.wallet_address && identity.register(balances.wallet_address as Address)}
+                >
+                  {(identity.isSigning || identity.isConfirming) && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {identity.isSigning
+                    ? tr("Confirm in wallet…", "Konfirmasi di wallet…")
+                    : identity.isConfirming
+                      ? tr("Waiting for the block…", "Menunggu blok…")
+                      : tr("Register agent identity", "Daftarkan identitas agen")}
+                </button>
+                {identity.error && (
+                  <p className="text-xs text-down">
+                    {(identity.error as { shortMessage?: string }).shortMessage ?? identity.error.message}
+                  </p>
+                )}
+                {!balances?.wallet_address && balances && (
+                  <p className="text-xs text-ink-3">
+                    {tr("Needs the agent signer to be configured on the backend.", "Butuh signer agen yang sudah dikonfigurasi di backend.")}
+                  </p>
+                )}
+              </div>
+            )}
+          </Panel>
+        </div>
       </div>
 
       {/* Decision log */}
@@ -805,8 +916,8 @@ export default function LivePancakeSwapCard({ userAddress }: { userAddress: stri
         dismissable={!isSigning}
         title={tr("Deposit to the agent", "Setor ke agen")}
         description={tr(
-          "Sends test funds from your wallet to the agent's signer. Your wallet will ask you to sign.",
-          "Mengirim dana testnet dari wallet Anda ke signer agen. Wallet akan meminta tanda tangan.",
+          "Sends test funds from your wallet to the agent's signer. The agent buys BNB with tUSDT and pays gas in tBNB, so it needs a little of both.",
+          "Mengirim dana testnet dari wallet Anda ke signer agen. Agen membeli BNB dengan tUSDT dan membayar gas dengan tBNB, jadi butuh sedikit keduanya.",
         )}
         footer={
           <>

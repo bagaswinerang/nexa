@@ -207,8 +207,11 @@ export async function getLiveBalances(customWallet?: string) {
 
 export interface LiveTradeRequest {
   /**
-   * Portfolio convention: BUY acquires USDT with BNB; SELL returns USDT to BNB.
-   * `amountUsdt` is the requested USDT value of the swap in either direction.
+   * BUY = go long BNB (spend tUSDT, receive tBNB).
+   * SELL = reduce BNB (spend tBNB, receive tUSDT).
+   * `amountUsdt` is the USDT value of the swap. With `isAmountSourceToken`,
+   * it is instead the amount of the token being spent (tUSDT for BUY,
+   * tBNB for SELL).
    */
   action: "BUY" | "SELL";
   amountUsdt: number;
@@ -294,16 +297,17 @@ export async function executeLivePancakeSwap(
 
   const nativeName = isTestnet ? "tBNB" : "BNB";
   const stableName = isTestnet ? "tUSDT" : "USDT";
-  // BNB is the trading capital. BUY means acquire the USDT position with BNB;
-  // SELL means close it back into BNB.
-  const tokenInName = req.action === "BUY" ? nativeName : stableName;
-  const tokenOutName = req.action === "BUY" ? stableName : nativeName;
+  // USDT is the capital; BNB is the position. BUY spends USDT for BNB,
+  // SELL turns BNB back into USDT (always leaving the gas reserve).
+  const tokenInName = req.action === "BUY" ? stableName : nativeName;
+  const tokenOutName = req.action === "BUY" ? nativeName : stableName;
 
   let txHash: Hash;
   let actualAmountIn = 0;
   let estimatedAmountOut = 0;
 
-  if (req.action === "SELL") {
+  if (req.action === "BUY") {
+    // ─── BUY tBNB with tUSDT ───────────────────────────────────────
     const path: Address[] = [usdtAddress, wbnbAddress];
     let amountInWei = parseUnits(requestedUsdt.toFixed(6), usdtDecimals);
 
@@ -361,7 +365,7 @@ export async function executeLivePancakeSwap(
       args: [amountInWei, minOut, path, account.address, deadline],
     });
   } else {
-    // ─── BUY tUSDT with tBNB ───────────────────────────────────────
+    // ─── SELL tBNB for tUSDT ───────────────────────────────────────
     const path: Address[] = [wbnbAddress, usdtAddress];
 
     // Estimate BNB quantity needed from USDT target
@@ -428,7 +432,7 @@ export async function executeLivePancakeSwap(
     estimatedAmountOut = parseFloat(formatUnits(expectedOut, usdtDecimals));
 
     console.log(
-      `[PancakeSwap] Buying ${tokenOutName}: ${actualAmountIn.toFixed(6)} ${tokenInName} for ~${estimatedAmountOut.toFixed(4)} ${tokenOutName}`,
+      `[PancakeSwap] Selling ${actualAmountIn.toFixed(6)} ${tokenInName} for ~${estimatedAmountOut.toFixed(4)} ${tokenOutName}`,
     );
 
     txHash = await walletClient.writeContract({
@@ -486,10 +490,10 @@ async function recordLiveTradeToSupabase(
     const note = `${trade.action} ${pair} · ${trade.amountIn.toFixed(4)} ${trade.tokenIn} → ${trade.amountOut.toFixed(4)} ${trade.tokenOut}`;
 
     // `amount` is always recorded in USDT terms.
-    //   BUY  -> amountOut is tUSDT (BNB -> USDT)
-    //   SELL -> amountIn  is tUSDT (USDT -> BNB)
+    //   BUY  -> amountIn  is tUSDT (USDT -> BNB)
+    //   SELL -> amountOut is tUSDT (BNB -> USDT)
     const amountUsdt =
-      trade.action === "BUY" ? trade.amountOut : trade.amountIn;
+      trade.action === "BUY" ? trade.amountIn : trade.amountOut;
 
     let embedding: number[] | null = null;
     try {

@@ -40,14 +40,14 @@ Each cycle runs these steps. While the agent is running, it repeats every 5 minu
    | Monte Carlo 24h | 15% | Probability of finishing above spot |
 
    The weights live in [`backend/src/config/trading-rules.ts`](backend/src/config/trading-rules.ts).
-4. **Apply the guardrails.**
-   - alpha ≥ +0.15 → **BUY** (swap tBNB → tUSDT).
-   - alpha ≤ −0.15 → **SELL** (swap tUSDT → tBNB), only when the agent holds tUSDT.
+4. **Apply the guardrails.** tUSDT is the capital and tBNB is the position.
+   - alpha ≥ +0.15 → **BUY** BNB (swap tUSDT → tBNB).
+   - alpha ≤ −0.15 → **SELL** BNB (swap tBNB → tUSDT), never touching the gas reserve.
    - Anything else → **HOLD**.
    - At most one trade every 5 minutes.
-   - Size = |alpha| × 25% × (30% target vol ÷ realised vol), capped at 25% of funds.
+   - Size = |alpha| × 25% × (30% target vol ÷ realised vol), capped at 25% of the available balance.
    - 0.001 tBNB is always kept for gas.
-   - A tUSDT position held for 24h is closed back to tBNB.
+   - A BNB position held for 24h is sold back to tUSDT.
 5. **Explain.** Gemini 4 Hydrogen writes a short note on the market regime and the risks. If Gemini is unavailable, a fallback text is used and the numeric decision still runs.
 6. **Execute and record.** The swap goes through PancakeSwap V2. The decision, factor scores, explanation and tx hash are stored in Supabase and embedded for search.
 
@@ -57,8 +57,8 @@ flowchart TD
     S[Fear & Greed] --> F
     MC[Monte Carlo 24h<br/>3,000 GBM paths] --> F
     F --> G{alpha vs ±0.15<br/>+ cooldown}
-    G -->|≥ +0.15| B[BUY: tBNB → tUSDT]
-    G -->|≤ −0.15| C[SELL: tUSDT → tBNB]
+    G -->|≥ +0.15| B[BUY BNB: tUSDT → tBNB]
+    G -->|≤ −0.15| C[SELL BNB: tBNB → tUSDT]
     G -->|otherwise| H[HOLD]
     F --> X[Gemini explains<br/>cannot change action]
     B --> R[(Supabase journal<br/>+ BscScan hash)]
@@ -76,7 +76,7 @@ flowchart TD
 |---|---|
 | **Landing** (`/`) | What Nexa does, a live BNB/USDT ticker, and the agent's rules |
 | **Overview** (`/dashboard`) | Live price, agent wallet balances, your capital, recent activity. The current signal is computed only when you press **Get call**, so opening the page doesn't spend a Gemini request. |
-| **Live agent** (`/dashboard/live-agent`) | Deposit and withdraw test funds, start or stop the agent, swap manually, read the decision log |
+| **Live agent** (`/dashboard/live-agent`) | Deposit and withdraw test funds, start or stop the agent, buy or sell BNB by hand, register your on-chain agent identity, read the decision log |
 | **Journal** (`/dashboard/finance`) | Every deposit, withdrawal and swap for your wallet, plus a scorecard of the model's past predictions |
 | **Quant lab** (`/dashboard/quant`) | Run the Monte Carlo engine yourself for 1h–24h horizons: percentile fan chart, final-price histogram, percentile table |
 | **Ask Nexa** (press `/` anywhere in the dashboard) | Chat assistant with live prices, simulations and search over your own journal |
@@ -112,7 +112,7 @@ flowchart LR
 - The identity links the owner to an agent wallet and a metadata URI.
 - It's deployed on BSC testnet at the address above.
 
-The dashboard doesn't have a register button yet. Registration happens directly against the contract (for example through BscScan's *Write contract* tab).
+On the Live agent page, **Register agent identity** mints it from your connected wallet and links it to the agent's signer. The metadata is stored on-chain as a `data:` URI, so nothing needs to be pinned to IPFS.
 
 ### AI models
 
@@ -163,8 +163,8 @@ The frontend reaches the backend through its own `/api/backend` proxy. In produc
 ## Status
 
 - Running on BSC testnet with real PancakeSwap swaps between tBNB and tUSDT.
-- Working: signal, agent loop, journal, prediction grading, Quant lab and chat.
-- Not built yet: identity registration from the dashboard, and mainnet.
+- Working: signal, agent loop, journal, prediction grading, Quant lab, chat and identity registration.
+- Next: mainnet.
 
 ## Disclaimer
 

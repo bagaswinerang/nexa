@@ -39,7 +39,7 @@ liveTrading.get("/balances", async (c) => {
   }
 });
 
-// Binance BNB/USDT signal. BNB is capital; BUY opens a USDT position.
+// Binance BNB/USDT signal. USDT is capital; BUY opens a BNB position.
 liveTrading.post("/recommend", async (c) => {
   try {
     const body = await c.req.json<{ user_address: string; symbol?: string }>();
@@ -118,6 +118,12 @@ liveTrading.post("/execute", async (c) => {
     const market = await getMarketData("BNBUSDT").catch(() => null);
     const entryPrice = market?.price ?? 0;
 
+    // With is_source_amount, SELL's amount is tBNB; convert to USDT value.
+    const notionalUsdt =
+      body.action === "SELL" && body.is_source_amount
+        ? body.amount_usdt * entryPrice
+        : body.amount_usdt;
+
     // Record as immediately-settled paper prediction (no pending)
     let paperPredictionId: string | null = null;
     try {
@@ -125,7 +131,7 @@ liveTrading.post("/execute", async (c) => {
         userAddress: body.user_address,
         action: body.action,
         entryPrice,
-        amountUsdt: body.amount_usdt,
+        amountUsdt: notionalUsdt,
         txHash: trade?.txHash,
         reasoning:
           body.reasoning ||
@@ -155,8 +161,18 @@ liveTrading.post("/execute", async (c) => {
       action: body.action,
       txHash: `simulated-${Date.now().toString(16)}`,
       explorerUrl: "",
-      amountIn: body.amount_usdt,
-      amountOut: entryPrice > 0 ? body.amount_usdt / entryPrice : 0,
+      amountIn:
+        body.action === "BUY" || body.is_source_amount
+          ? body.amount_usdt
+          : entryPrice > 0
+            ? body.amount_usdt / entryPrice
+            : 0,
+      amountOut:
+        body.action === "BUY"
+          ? entryPrice > 0
+            ? body.amount_usdt / entryPrice
+            : 0
+          : notionalUsdt,
       tokenIn: body.action === "BUY" ? "tUSDT" : "tBNB",
       tokenOut: body.action === "BUY" ? "tBNB" : "tUSDT",
       symbol: body.symbol || "BNBUSDT",

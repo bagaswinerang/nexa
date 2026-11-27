@@ -48,7 +48,7 @@ Penjelasan lengkap untuk juri dan pengguna ada di [README.md](README.md).
 - `src/index.ts`: entry point, mendaftarkan route `/monte-carlo`, `/chat`, `/transactions`, `/live-trading`, `/health`, `/ready`.
 - `src/config/trading-rules.ts`: **semua angka strategi** (bobot faktor, ambang ±0,15, cooldown 5 menit, ukuran maks. 25%, cadangan gas, biaya paper trading).
 - `src/services/trading-forecast.ts`: skor 7 faktor dan alpha, plus penjelasan dari Gemini.
-- `src/services/ai-recommend.ts`: mengubah alpha jadi BUY/SELL/HOLD dan ukuran posisi.
+- `src/services/ai-recommend.ts`: mengubah alpha jadi BUY/SELL/HOLD dan ukuran posisi (tUSDT = modal, tBNB = posisi; BUY = tUSDT → tBNB).
 - `src/services/autonomous-trading-service.ts`: loop agen (siklus tiap 5 menit sampai dihentikan, tutup paksa posisi setelah 24 jam).
 - `src/services/pancakeswap-service.ts`: eksekusi swap, saldo, dan penarikan on-chain.
 - `src/services/paper-trading-service.ts`: menyimpan prediksi dan menilainya setelah 1 menit.
@@ -65,7 +65,8 @@ Penjelasan lengkap untuk juri dan pengguna ada di [README.md](README.md).
 - `src/app/page.tsx`: landing page dengan ticker live dan penjelasan alur keputusan.
 - `src/app/dashboard/`: halaman Overview, Live agent, Journal (`finance/`), dan Quant lab (`quant/`).
 - `src/components/ui/kit.tsx`: komponen UI bersama (Panel, Stat, Badge, Modal, dan lainnya) serta helper format angka.
-- `src/components/dashboard/live-pancakeswap-card.tsx`: kontrol agen, swap manual, setor/tarik, dan log keputusan.
+- `src/components/dashboard/live-pancakeswap-card.tsx`: kontrol agen, swap manual (Beli/Jual BNB), setor/tarik, registrasi identitas, dan log keputusan.
+- `src/hooks/use-nexa-contract.ts` dan `src/lib/contracts.ts`: membaca dan mendaftarkan `NexaAgentIdentity` (ABI sesuai kontrak).
 - `src/components/dashboard/monte-carlo-chart.tsx`: fan chart persentil dan histogram harga akhir.
 - `src/components/chat/`: panel asisten "Tanya Nexa".
 - `src/lib/api.ts`: wrapper ke backend. `src/lib/ledger.ts`: aturan tampilan entri jurnal.

@@ -37,7 +37,7 @@ export const MARKET_DECISION_FACTORS = {
     TARGET_ANNUAL_VOL_PCT: 30,
     /** Cooldown between live executions (ms). */
     COOLDOWN_MS: 5 * 60_000,
-    /** Maximum hold duration for intraday trading (hours). Closes to USDT after 24h. */
+    /** Maximum hold duration for a BNB position (hours). The agent sells it back to USDT after 24h. */
     MAX_HOLD_HOURS: 24,
   },
 

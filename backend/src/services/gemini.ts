@@ -166,7 +166,7 @@ Eksekusi Nexa hanya menggunakan saldo tBNB/tUSDT on-chain melalui PancakeSwap.
 1. get_market_data: data Binance BNB/USDT dan Fear & Greed.
 2. get_agent_balances: saldo agent tBNB/tUSDT on-chain.
 3. get_transactions, search_transactions, dan get_paper_trading_history: histori jurnal on-chain serta evaluasi prediksi paper-trading milik wallet yang terhubung.
-4. get_trading_recommendation: rekomendasi BUY/SELL/HOLD berbasis prediksi Gemini, data Binance lima menit/24 jam, Fear & Greed, dan Monte Carlo 24 jam; nominal disesuaikan dengan saldo agent on-chain.
+4. get_trading_recommendation: rekomendasi BUY/SELL/HOLD dari skor numerik 7 faktor (momentum 5m/1h/4h, RSI, volume, Fear & Greed, Monte Carlo 24 jam); Gemini hanya menjelaskan. BUY = beli BNB dengan USDT, SELL = jual BNB ke USDT; nominal disesuaikan dengan saldo agent on-chain.
 </capabilities>
 <constraints>
 - Bedakan hasil paper trading dari transaksi dan saldo on-chain yang nyata.

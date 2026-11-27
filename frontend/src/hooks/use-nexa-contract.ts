@@ -1,112 +1,82 @@
 "use client";
 
-/**
- * Hook for interacting with Nexa smart contracts.
- */
+import { useEffect } from "react";
+import { bscTestnet } from "wagmi/chains";
+import { useAccount, useReadContract, useWaitForTransactionReceipt, useWriteContract } from "wagmi";
+import type { Address } from "viem";
+import { NEXA_IDENTITY_ABI, NEXA_IDENTITY_ADDRESS } from "@/lib/contracts";
 
-import { useReadContract, useWriteContract, useAccount } from "wagmi";
-import {
-  NEXA_IDENTITY_ABI,
-  NEXA_IDENTITY_ADDRESS,
-  NEXA_JOURNAL_ABI,
-  NEXA_JOURNAL_ADDRESS,
-} from "@/lib/contracts";
-
-// ─── Identity Contract ──────────────────────────────────────────
-
-export function useNexaIdentity() {
-  const { address } = useAccount();
-  const { writeContract, isPending: isWriting } = useWriteContract();
-
-  const { data: identity, refetch: refetchIdentity } = useReadContract({
-    address: NEXA_IDENTITY_ADDRESS,
-    abi: NEXA_IDENTITY_ABI,
-    functionName: "getIdentity",
-    args: address ? [address] : undefined,
-    query: { enabled: !!address },
-  });
-
-  const register = (username: string) => {
-    writeContract({
-      address: NEXA_IDENTITY_ADDRESS,
-      abi: NEXA_IDENTITY_ABI,
-      functionName: "register",
-      args: [username],
-    });
+/** Metadata stored on-chain as a data: URI, so no IPFS pinning is needed. */
+export function buildAgentMetadataUri(params: { owner: Address; agentWallet: Address }) {
+  const metadata = {
+    name: "Nexa Quant Agent",
+    description:
+      "BNB/USDT agent on BSC testnet. A deterministic 7-factor signal decides BUY/SELL/HOLD; Gemini explains it. Swaps on PancakeSwap V2.",
+    strategy: "quant-v3",
+    pair: "BNB/USDT",
+    venue: "PancakeSwap V2",
+    owner: params.owner,
+    agent_wallet: params.agentWallet,
   };
-
-  const updateUsername = (newUsername: string) => {
-    writeContract({
-      address: NEXA_IDENTITY_ADDRESS,
-      abi: NEXA_IDENTITY_ABI,
-      functionName: "updateUsername",
-      args: [newUsername],
-    });
-  };
-
-  return {
-    identity: identity
-      ? {
-          username: identity[0],
-          registeredAt: Number(identity[1]),
-          exists: identity[2],
-        }
-      : null,
-    register,
-    updateUsername,
-    isWriting,
-    refetchIdentity,
-  };
+  const json = JSON.stringify(metadata);
+  const base64 = btoa(unescape(encodeURIComponent(json)));
+  return `data:application/json;base64,${base64}`;
 }
 
-// ─── Journal Contract ───────────────────────────────────────────
-
-export function useNexaJournal() {
+/**
+ * Reads and registers the connected wallet's NexaAgentIdentity.
+ * One identity per owner; it can't be transferred.
+ */
+export function useAgentIdentity() {
   const { address } = useAccount();
-  const { writeContract, isPending: isWriting } = useWriteContract();
+  const contract = { address: NEXA_IDENTITY_ADDRESS, abi: NEXA_IDENTITY_ABI, chainId: bscTestnet.id } as const;
 
-  const { data: entries, refetch: refetchEntries } = useReadContract({
-    address: NEXA_JOURNAL_ADDRESS,
-    abi: NEXA_JOURNAL_ABI,
-    functionName: "getEntries",
+  const agentOf = useReadContract({
+    ...contract,
+    functionName: "agentOf",
     args: address ? [address] : undefined,
-    query: { enabled: !!address },
+    query: { enabled: Boolean(address) },
+  });
+  const agentId = agentOf.data && agentOf.data > BigInt(0) ? agentOf.data : null;
+
+  const info = useReadContract({
+    ...contract,
+    functionName: "agentInfo",
+    args: agentId ? [agentId] : undefined,
+    query: { enabled: agentId !== null },
   });
 
-  const { data: summary, refetch: refetchSummary } = useReadContract({
-    address: NEXA_JOURNAL_ADDRESS,
-    abi: NEXA_JOURNAL_ABI,
-    functionName: "getSummary",
-    args: address ? [address] : undefined,
-    query: { enabled: !!address },
-  });
+  const write = useWriteContract();
+  const receipt = useWaitForTransactionReceipt({ hash: write.data, chainId: bscTestnet.id });
 
-  const addEntry = (
-    amount: bigint,
-    category: string,
-    note: string,
-    isIncome: boolean
-  ) => {
-    writeContract({
-      address: NEXA_JOURNAL_ADDRESS,
-      abi: NEXA_JOURNAL_ABI,
-      functionName: "addEntry",
-      args: [amount, category, note, isIncome],
+  useEffect(() => {
+    if (receipt.isSuccess) {
+      void agentOf.refetch();
+      void info.refetch();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [receipt.isSuccess]);
+
+  const register = (agentWallet: Address) => {
+    if (!address) return;
+    write.writeContract({
+      ...contract,
+      functionName: "register",
+      args: [buildAgentMetadataUri({ owner: address, agentWallet }), agentWallet],
     });
   };
 
   return {
-    entries: entries || [],
-    summary: summary
-      ? {
-          totalIncome: Number(summary[0]),
-          totalExpense: Number(summary[1]),
-          entries: Number(summary[2]),
-        }
-      : null,
-    addEntry,
-    isWriting,
-    refetchEntries,
-    refetchSummary,
+    contractAddress: NEXA_IDENTITY_ADDRESS,
+    isLoading: agentOf.isLoading,
+    readError: agentOf.error,
+    agentId,
+    agentWallet: info.data?.[1] ?? null,
+    register,
+    txHash: write.data,
+    isSigning: write.isPending,
+    isConfirming: receipt.isLoading,
+    error: write.error ?? receipt.error,
+    reset: write.reset,
   };
 }
