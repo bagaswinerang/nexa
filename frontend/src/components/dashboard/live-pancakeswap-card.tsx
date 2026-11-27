@@ -654,7 +654,7 @@ export default function LivePancakeSwapCard({ userAddress }: { userAddress: stri
             {cycle.state === "analyzing" && !shown ? (
               <div className="flex items-center gap-2 text-sm text-ink-2">
                 <Loader2 className="h-4 w-4 animate-spin" />
-                {tr("Fetching market data and waiting for the model…", "Mengambil data pasar dan menunggu model…")}
+                {tr("Fetching market data and scoring the signal…", "Mengambil data pasar dan menghitung sinyal…")}
               </div>
             ) : shown ? (
               <div className="space-y-4">
@@ -674,7 +674,7 @@ export default function LivePancakeSwapCard({ userAddress }: { userAddress: stri
                 {shown.reasoning && (
                   <details className="group rounded border border-line bg-canvas/50">
                     <summary className="cursor-pointer select-none px-3 py-2 text-xs text-ink-2 hover:text-ink">
-                      {tr("Model reasoning", "Alasan model")}
+                      {tr("Gemini's explanation", "Penjelasan Gemini")}
                     </summary>
                     <p className="whitespace-pre-line border-t border-line px-3 py-3 text-[13px] leading-relaxed text-ink-2">
                       {shown.reasoning}
@@ -912,8 +912,8 @@ export default function LivePancakeSwapCard({ userAddress }: { userAddress: stri
         onClose={() => setConfirmStart(false)}
         title={tr("Run an analysis cycle?", "Jalankan siklus analisis?")}
         description={tr(
-          "The agent reads BNB/USDT from Binance, the Fear & Greed index and a 24h Monte Carlo run, then asks Gemini for a call. If the signal clears the guardrails it swaps on PancakeSwap with the agent's funds.",
-          "Agen membaca BNB/USDT dari Binance, indeks Fear & Greed, dan simulasi Monte Carlo 24 jam, lalu meminta keputusan dari Gemini. Jika sinyal lolos guardrail, agen swap di PancakeSwap memakai dana agen.",
+          "The agent scores BNB/USDT on seven factors (momentum, RSI, volume, Fear & Greed and a 24h Monte Carlo run) and Gemini explains the result. If the signal clears the guardrails, it swaps on PancakeSwap with the agent's funds.",
+          "Agen memberi skor BNB/USDT dari tujuh faktor (momentum, RSI, volume, Fear & Greed, dan simulasi Monte Carlo 24 jam), lalu Gemini menjelaskan hasilnya. Jika sinyal lolos guardrail, agen swap di PancakeSwap memakai dana agen.",
         )}
         footer={
           <>
@@ -933,6 +933,7 @@ export default function LivePancakeSwapCard({ userAddress }: { userAddress: stri
             [tr("Agent tUSDT", "tUSDT agen"), balances ? fmtNum(balances.usdt_balance, 4) : "—"],
             [tr("Kept for gas", "Disisakan untuk gas"), `${GUARD.GAS_RESERVE_BNB} tBNB`],
             [tr("Entry threshold", "Ambang masuk"), `${GUARD.ALPHA_ENTRY_THRESHOLD * 100} pts`],
+            [tr("Max size per trade", "Ukuran maks. per trade"), tr("25% of funds", "25% dana")],
           ].map(([k, v]) => (
             <div key={k} className="flex justify-between border-b border-line px-3 py-2 last:border-b-0">
               <dt className="text-ink-2">{k}</dt>

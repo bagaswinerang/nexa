@@ -18,8 +18,8 @@ export default function LandingPage() {
     {
       title: tr("Read the market", "Baca pasar"),
       body: tr(
-        "5-minute candles and the 24h ticker for BNB/USDT from Binance, plus the Crypto Fear & Greed index.",
-        "Candle 5 menit dan ticker 24 jam BNB/USDT dari Binance, ditambah indeks Crypto Fear & Greed.",
+        "Hourly candles and 5m, 1h and 4h price changes for BNB/USDT from Binance, plus the Crypto Fear & Greed index.",
+        "Candle per jam serta perubahan harga 5m, 1j, dan 4j BNB/USDT dari Binance, ditambah indeks Crypto Fear & Greed.",
       ),
     },
     {
@@ -30,17 +30,24 @@ export default function LandingPage() {
       ),
     },
     {
-      title: tr("Score the factors", "Beri skor tiap faktor"),
+      title: tr("Score seven factors", "Beri skor tujuh faktor"),
       body: tr(
-        "Gemini weighs momentum, RSI, volume, sentiment and the simulation, then returns BUY, SELL or HOLD with written reasoning.",
-        "Gemini menimbang momentum, RSI, volume, sentimen, dan hasil simulasi, lalu memberi BUY, SELL, atau HOLD beserta alasannya.",
+        "Momentum (5m, 1h, 4h), RSI, volume, sentiment and the simulation are each scored from −1 to +1 and combined with fixed weights into one signal. It is plain arithmetic: the same inputs always give the same call.",
+        "Momentum (5m, 1j, 4j), RSI, volume, sentimen, dan hasil simulasi masing-masing diberi skor −1 sampai +1, lalu digabung dengan bobot tetap menjadi satu sinyal. Murni aritmetika: input yang sama selalu menghasilkan keputusan yang sama.",
       ),
     },
     {
       title: tr("Check the guardrails", "Cek guardrail"),
       body: tr(
-        `No trade unless the signal clears ${GUARD.ALPHA_ENTRY_THRESHOLD * 100} points and ${GUARD.COOLDOWN_MINUTES} minutes have passed since the last one. ${GUARD.GAS_RESERVE_BNB} tBNB is always kept for gas.`,
-        `Tidak ada trade kecuali sinyal melewati ${GUARD.ALPHA_ENTRY_THRESHOLD * 100} poin dan sudah ${GUARD.COOLDOWN_MINUTES} menit sejak trade terakhir. ${GUARD.GAS_RESERVE_BNB} tBNB selalu disisakan untuk gas.`,
+        `BUY or SELL only if the signal clears ${GUARD.ALPHA_ENTRY_THRESHOLD * 100} points, otherwise HOLD. At most one trade every ${GUARD.COOLDOWN_MINUTES} minutes, sized by signal strength and volatility and capped at 25% of the agent's funds. ${GUARD.GAS_RESERVE_BNB} tBNB is always kept for gas.`,
+        `BUY atau SELL hanya jika sinyal melewati ${GUARD.ALPHA_ENTRY_THRESHOLD * 100} poin, selain itu HOLD. Maksimal satu trade tiap ${GUARD.COOLDOWN_MINUTES} menit, ukurannya mengikuti kekuatan sinyal dan volatilitas, dibatasi 25% dana agen. ${GUARD.GAS_RESERVE_BNB} tBNB selalu disisakan untuk gas.`,
+      ),
+    },
+    {
+      title: tr("Explain it", "Jelaskan"),
+      body: tr(
+        "Gemini 4 Hydrogen reads the numbers and writes a short note on the market regime and the risks. It cannot change the action; if Gemini is down, the trade logic still runs.",
+        "Gemini 4 Hydrogen membaca angka-angkanya dan menulis catatan singkat soal kondisi pasar dan risikonya. Gemini tidak bisa mengubah aksi; jika Gemini mati, logika trade tetap berjalan.",
       ),
     },
     {
@@ -53,8 +60,8 @@ export default function LandingPage() {
     {
       title: tr("Keep the receipt", "Simpan buktinya"),
       body: tr(
-        "Each call is stored with its reasoning and BscScan hash, then graded against the real price later so accuracy is measured, not claimed.",
-        "Setiap keputusan disimpan bersama alasan dan hash BscScan, lalu dinilai terhadap harga asli belakangan, jadi akurasinya diukur, bukan diklaim.",
+        "Each call is stored with its factor scores, explanation and BscScan hash, then graded against the Binance price a minute later, so accuracy is measured, not claimed.",
+        "Setiap keputusan disimpan bersama skor faktor, penjelasan, dan hash BscScan, lalu dinilai terhadap harga Binance semenit kemudian, jadi akurasinya diukur, bukan diklaim.",
       ),
     },
   ];
@@ -128,8 +135,8 @@ export default function LandingPage() {
           </h1>
           <p className="mt-5 max-w-lg text-base leading-relaxed text-ink-2">
             {tr(
-              "Nexa reads BNB/USDT from Binance, runs 3,000 Monte Carlo paths, asks Gemini for a call, and only swaps on PancakeSwap when the signal clears its guardrails. Every decision comes with its reasoning and a BscScan hash.",
-              "Nexa membaca BNB/USDT dari Binance, menjalankan 3.000 jalur Monte Carlo, meminta keputusan dari Gemini, dan hanya swap di PancakeSwap jika sinyal lolos guardrail. Setiap keputusan disertai alasan dan hash BscScan.",
+              "Nexa scores BNB/USDT on seven market factors, including a 3,000-path Monte Carlo run, and only swaps on PancakeSwap when the combined signal clears its guardrails. Gemini writes up every call, and each one is stored with its numbers and a BscScan hash.",
+              "Nexa memberi skor BNB/USDT dari tujuh faktor pasar, termasuk simulasi Monte Carlo 3.000 jalur, dan hanya swap di PancakeSwap jika sinyal gabungannya lolos guardrail. Gemini menuliskan penjelasan setiap keputusan, dan semuanya disimpan bersama angka dan hash BscScan.",
             )}
           </p>
           <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -155,8 +162,8 @@ export default function LandingPage() {
             </h2>
             <p className="mt-3 max-w-sm text-sm leading-relaxed text-ink-2">
               {tr(
-                "Six steps, every cycle. Most cycles end in HOLD, which is the point: the agent is built to skip weak signals rather than trade on noise.",
-                "Enam langkah di setiap siklus. Kebanyakan siklus berakhir HOLD, dan memang itu tujuannya: agen dibuat untuk melewatkan sinyal lemah, bukan trading karena noise.",
+                "Seven steps, every cycle. Most cycles end in HOLD, which is the point: the agent is built to skip weak signals rather than trade on noise. The numeric model decides; the LLM only explains.",
+                "Tujuh langkah di setiap siklus. Kebanyakan siklus berakhir HOLD, dan memang itu tujuannya: agen dibuat untuk melewatkan sinyal lemah, bukan trading karena noise. Model numerik yang memutuskan; LLM hanya menjelaskan.",
               )}
             </p>
           </div>
@@ -201,7 +208,7 @@ export default function LandingPage() {
           </div>
 
           <p className="mt-10 text-sm text-ink-3">
-            {tr("Built with", "Dibangun dengan")} Next.js · Hono · FastAPI + NumPy · Gemini · Supabase · Foundry ·
+            {tr("Built with", "Dibangun dengan")} Next.js · Hono · FastAPI + NumPy · Gemini 4 Hydrogen · Supabase · Foundry ·
             PancakeSwap V2
           </p>
         </div>
@@ -244,6 +251,7 @@ function LiveMarketPanel() {
   const rules = [
     [tr("Entry signal", "Sinyal masuk"), `≥ ${GUARD.ALPHA_ENTRY_THRESHOLD * 100} pts`],
     [tr("Cooldown", "Jeda"), `${GUARD.COOLDOWN_MINUTES} min`],
+    [tr("Max size", "Ukuran maks."), tr("25% of funds", "25% dana")],
     [tr("Gas reserve", "Cadangan gas"), `${GUARD.GAS_RESERVE_BNB} tBNB`],
     [tr("Venue", "Tempat"), "PancakeSwap V2"],
   ];

@@ -188,9 +188,9 @@ const CANDIDATE_MODELS = [
   ...(env.GEMINI_MODEL && !/^gemini-2\.5/i.test(env.GEMINI_MODEL)
     ? [env.GEMINI_MODEL]
     : []),
+  // Gemini 4 Hydrogen: fast tier, the only Gemini 4 model on the free API tier.
+  "gemini-4-hydrogen",
   "gemini-3.8-flash",
-  "gemini-3.7-flash",
-  "gemini-3.6-flash",
   "gemini-3.5-flash",
   "gemini-3.1-flash-lite",
 ].filter((model, index, models) => models.indexOf(model) === index);

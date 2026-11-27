@@ -9,6 +9,7 @@ const modelCandidates = [
   ...(configuredModel && !/^gemini-2\.5/i.test(configuredModel)
     ? [configuredModel]
     : []),
+  "gemini-4-hydrogen",
   "gemini-3.8-flash",
   "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
@@ -198,7 +199,7 @@ export async function generateTradingForecast(
           "Describe conflicts and risks in the supplied data. The numeric model, not you, makes the trading decision.",
           JSON.stringify({ snapshot: input, deterministic_model: deterministic }),
         ].join("\n\n"),
-        { timeout: 12_000 },
+        { timeout: 20_000 },
       );
       const result = JSON.parse(response.response.text()) as Partial<
         Pick<TradingForecast, "summary" | "reasoning" | "regime">

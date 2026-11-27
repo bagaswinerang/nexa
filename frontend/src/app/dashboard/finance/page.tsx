@@ -457,7 +457,7 @@ export default function FinancePage() {
       {/* Model scorecard */}
       <Panel
         title={tr("Model scorecard", "Rapor model")}
-        meta={tr("paper trades, graded against Binance", "paper trade, dinilai terhadap harga Binance")}
+        meta={tr("each call graded against Binance one minute later", "setiap keputusan dinilai terhadap Binance semenit kemudian")}
         bodyClassName="p-0"
       >
         <div className="grid grid-cols-2 gap-4 border-b border-line px-4 py-4 sm:grid-cols-4">
@@ -498,7 +498,7 @@ export default function FinancePage() {
                 <tr>
                   <th className="pl-4">{tr("Time", "Waktu")}</th>
                   <th>{tr("Call", "Keputusan")}</th>
-                  <th className="text-right">{tr("Model P(up)", "Model P(naik)")}</th>
+                  <th className="text-right">{tr("Signal P(up)", "Sinyal P(naik)")}</th>
                   <th className="text-right">MC P(up)</th>
                   <th className="text-right">5m</th>
                   <th>Fear & Greed</th>
@@ -565,8 +565,8 @@ export default function FinancePage() {
         )}
         <p className="border-t border-line px-4 py-3 text-xs leading-relaxed text-ink-3">
           {tr(
-            "Each signal is graded as a 1 BNB position valued in USDT at prediction time, with 0.2% round-trip fees. This is an accuracy measure, not a portfolio balance or an on-chain trade.",
-            "Setiap sinyal dinilai sebagai posisi 1 BNB (dalam USDT saat prediksi) dengan biaya round-trip 0,2%. Ini ukuran akurasi, bukan saldo portofolio atau transaksi on-chain.",
+            "Each signal is graded as a 1 BNB position valued in USDT at prediction time, settled against the Binance price one minute later with 0.3% round-trip fees. It measures accuracy; it is not a portfolio balance or an on-chain trade.",
+            "Setiap sinyal dinilai sebagai posisi 1 BNB (dalam USDT saat prediksi), diselesaikan terhadap harga Binance semenit kemudian dengan biaya round-trip 0,3%. Ini ukuran akurasi, bukan saldo portofolio atau transaksi on-chain.",
           )}
         </p>
       </Panel>

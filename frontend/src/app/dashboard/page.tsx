@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAccount } from "wagmi";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Loader2, Sparkles } from "lucide-react";
 import { useLanguage } from "@/components/layout/language-provider";
 import {
   Badge,
@@ -23,9 +23,11 @@ import {
 } from "@/components/ui/kit";
 import { useBnbTicker } from "@/hooks/use-bnb-ticker";
 import {
+  getLiveBalances,
   getTradingRecommendation,
   getTransactionSummary,
   getTransactions,
+  type LiveBalancesResponse,
   type TradeRecommendation,
   type Transaction,
   type TransactionSummary,
@@ -44,18 +46,29 @@ export default function DashboardPage() {
   const [recommendation, setRecommendation] = useState<TradeRecommendation | null>(null);
   const [loading, setLoading] = useState(false);
   const [signalLoading, setSignalLoading] = useState(false);
+  const [signalError, setSignalError] = useState(false);
+  const [agentBalances, setAgentBalances] = useState<LiveBalancesResponse | null>(null);
+
+  // Agent balances are a cheap on-chain read; no model call involved.
+  useEffect(() => {
+    getLiveBalances()
+      .then(setAgentBalances)
+      .catch(() => setAgentBalances(null));
+  }, []);
 
   useEffect(() => {
     if (!address || !isConnected) {
       setSummary(null);
       setTransactions([]);
       setRecommendation(null);
+      setSignalError(false);
       return;
     }
     const wallet = address.toLowerCase();
     let cancelled = false;
     setLoading(true);
-    setSignalLoading(true);
+    setRecommendation(null);
+    setSignalError(false);
 
     void Promise.all([
       getTransactionSummary(wallet).catch(() => null),
@@ -67,16 +80,25 @@ export default function DashboardPage() {
       setLoading(false);
     });
 
-    // The recommendation calls the model, so it resolves separately and later.
-    void getTradingRecommendation(wallet)
-      .then((result) => !cancelled && setRecommendation(result.recommendation))
-      .catch(() => !cancelled && setRecommendation(null))
-      .finally(() => !cancelled && setSignalLoading(false));
-
     return () => {
       cancelled = true;
     };
   }, [address, isConnected]);
+
+  // Calls Gemini, so it only runs when the user asks for it.
+  const requestCall = async () => {
+    if (!address) return;
+    setSignalLoading(true);
+    setSignalError(false);
+    try {
+      const result = await getTradingRecommendation(address.toLowerCase());
+      setRecommendation(result.recommendation);
+    } catch {
+      setSignalError(true);
+    } finally {
+      setSignalLoading(false);
+    }
+  };
 
   const signal = recommendation?.signal.alpha ?? null;
   const actionTone =
@@ -112,19 +134,21 @@ export default function DashboardPage() {
           deltaTone={actionTone}
           hint={
             signalLoading
-              ? tr("Asking the model…", "Meminta model…")
+              ? tr("Computing…", "Menghitung…")
               : recommendation
                 ? `${recommendation.confidence.toFixed(0)}% ${tr("confidence", "keyakinan")}`
-                : isConnected
-                  ? tr("Unavailable", "Tidak tersedia")
-                  : tr("Connect wallet", "Hubungkan wallet")
+                : signalError
+                  ? tr("Request failed", "Permintaan gagal")
+                  : isConnected
+                    ? tr("Not requested yet", "Belum diminta")
+                    : tr("Connect wallet", "Hubungkan wallet")
           }
         />
         <Stat
           label={tr("Agent wallet", "Wallet agen")}
-          value={recommendation ? fmtNum(recommendation.agent_balances.tUSDT, 2) : "—"}
+          value={agentBalances ? fmtNum(agentBalances.usdt_balance, 2) : "—"}
           unit="tUSDT"
-          hint={recommendation ? `${fmtNum(recommendation.agent_balances.tBNB, 4)} tBNB` : undefined}
+          hint={agentBalances ? `${fmtNum(agentBalances.bnb_balance, 4)} tBNB` : undefined}
         />
         <Stat
           label={tr("Your capital", "Modal Anda")}
@@ -146,13 +170,28 @@ export default function DashboardPage() {
 
       <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
         <Panel
-          title={tr("Latest model call", "Keputusan model terbaru")}
+          title={tr("Current signal", "Sinyal saat ini")}
           meta={recommendation ? new Date(recommendation.timestamp).toLocaleTimeString() : undefined}
           actions={
-            <Link href="/dashboard/live-agent" className="btn-ghost btn-sm">
-              {tr("Open agent", "Buka agen")}
-              <ArrowUpRight className="h-3.5 w-3.5" />
-            </Link>
+            <>
+              <button
+                type="button"
+                onClick={() => void requestCall()}
+                disabled={!isConnected || signalLoading}
+                className="btn-secondary btn-sm"
+              >
+                {signalLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                {signalLoading
+                  ? tr("Asking…", "Meminta…")
+                  : recommendation
+                    ? tr("Refresh call", "Perbarui")
+                    : tr("Get call", "Minta keputusan")}
+              </button>
+              <Link href="/dashboard/live-agent" className="btn-ghost btn-sm">
+                {tr("Open agent", "Buka agen")}
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
+            </>
           }
         >
           {recommendation ? (
@@ -191,16 +230,23 @@ export default function DashboardPage() {
               className="py-4"
               title={
                 signalLoading
-                  ? tr("Waiting for the model…", "Menunggu model…")
-                  : tr("No call yet", "Belum ada keputusan")
+                  ? tr("Computing the signal…", "Menghitung sinyal…")
+                  : signalError
+                    ? tr("Couldn't get a call", "Gagal mendapat keputusan")
+                    : tr("No call requested", "Belum ada keputusan diminta")
               }
               description={
-                isConnected
-                  ? tr(
-                      "The recommendation needs the backend and Gemini to be reachable. It usually takes 5–20 seconds.",
-                      "Rekomendasi butuh backend dan Gemini yang aktif. Biasanya 5–20 detik.",
-                    )
-                  : tr("Connect a wallet to request one.", "Hubungkan wallet untuk memintanya.")
+                !isConnected
+                  ? tr("Connect a wallet to request one.", "Hubungkan wallet untuk memintanya.")
+                  : signalError
+                    ? tr(
+                        "The backend or Gemini didn't respond. Try again in a moment.",
+                        "Backend atau Gemini tidak merespons. Coba lagi sebentar lagi.",
+                      )
+                    : tr(
+                        "Get call scores BNB/USDT on the seven factors, runs a fresh Monte Carlo and asks Gemini to explain the result. It uses one Gemini request, takes roughly 10–30 seconds, and never trades.",
+                        "Minta keputusan akan memberi skor BNB/USDT dari tujuh faktor, menjalankan Monte Carlo baru, dan meminta Gemini menjelaskan hasilnya. Memakai satu permintaan Gemini, sekitar 10–30 detik, dan tidak pernah melakukan trade.",
+                      )
               }
             />
           )}
